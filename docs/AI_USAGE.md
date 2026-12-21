@@ -5,3 +5,7 @@
 The project owner supplied the task brief, evaluator contract, implementation boundaries, stack and development schedule. OpenAI Codex inspected the workspace, wrote the backend and infrastructure foundation, generated the dependency lockfile, authored tests and project documentation, executed local verification and made the local Git commits. It consulted official uv, PostGIS and GitHub action references while configuring the tooling. [uv Docker guide](https://docs.astral.sh/uv/guides/integration/docker/) · [PostGIS image source](https://github.com/postgis/docker-postgis/tree/master/16-3.5) · [Checkout releases](https://github.com/actions/checkout/releases) · [setup-uv](https://github.com/astral-sh/setup-uv)
 
 [Phase status](STATUS.md) records the observed verification results. No human code review, human-run verification, benchmark or deployment was recorded for this phase. In a follow-up, Codex started the local Compose stack, verified both health endpoints and Swagger, and created the public GitHub repository as requested.
+
+## December 21, 2026 — Phase 1
+
+The project owner supplied the Phase 1 brief and authorized pushing each verified phase. OpenAI Codex implemented the identity migration and models, authentication and authorization, evaluation actor generation, local provisioning commands, tests, documentation, and CI changes. Codex performed the local migration, security regression, restart and full-batch HTTP checks recorded in [phase status](STATUS.md). No human review, human-run verification, or external API deployment was recorded.

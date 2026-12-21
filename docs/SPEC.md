@@ -30,9 +30,31 @@ Use these public URLs. In FastAPI, write path parameters with braces, e.g. `/api
 | `GET /api/orders/:id` | Return authorized order data. |
 | `GET /api/orders/:id/track` | Authenticated, per-order Server-Sent Events stream. |
 | `GET /api/riders/:id/offers` | Return the offer list below. |
-| `POST /api/eval/actors` | Generate evaluation actors using the shapes below. |
+| `POST /api/eval/actors` | HTTP 200 with the exact shapes below when enabled. Accepts unauthenticated requests. |
+| `POST /api/auth/login` | Project-defined password login with email and password. |
+| `GET /api/auth/me` | Project-defined bearer-authenticated identity and applicable profile fields. |
 | `POST /api/payments/webhook` | Verify and process the signed event below. |
 | `POST /api/support/ask` | Answer status and delay questions using real, authorized order data through tool calls. |
+
+Password login uses `POST /api/auth/login` with a password-enabled actor.
+
+```json
+{"email": "customer@example.com", "password": "<password>"}
+```
+
+A successful login returns HTTP 200 with the following shape. `expires_in` reflects the configured lifetime in seconds.
+
+```json
+{
+  "access_token": "<JWT>",
+  "token_type": "bearer",
+  "expires_in": 3600,
+  "actor": {"id": "13255e48-1565-4e9a-bc25-416711651375", "role": "customer"}
+}
+```
+
+`GET /api/auth/me` requires `Authorization: Bearer <JWT>`. It returns `id` and `role`, plus `rider_capacity` for a rider profile or `restaurant_name` for a restaurant profile.
+
 
 Offer list response
 
@@ -50,7 +72,7 @@ Evaluation actor request
 {
   "riders": 100,
   "restaurants": 10,
-  "customers": 200,
+  "customers": 300,
   "near": {"lat": 23.0225, "lng": 72.5714},
   "rider_capacity": 2
 }
@@ -66,7 +88,9 @@ Evaluation actor response
 }
 ```
 
-Control evaluation actor generation with an environment flag and enable it on the evaluation deployment. Actor generation must never create administrators.
+`ENABLE_EVAL_ACTORS` defaults to false. A disabled deployment returns HTTP 404 and omits the route from OpenAPI. Enable it on the evaluation deployment. The enabled route requires no login, bearer token, or additional header. Categories accept nonnegative integer counts and return empty arrays when the count is zero. The coordinates must be finite with latitude in [−90, 90] and longitude in [−180, 180]. Capacity must be positive. Count defaults cap a request at 1000 riders, 100 restaurants, and 1000 customers with up to 20 slots per rider. Environment settings can adjust those caps.
+
+Actors are generated in one transaction with new UUIDs and time-limited JWTs. Evaluation actors are token-only and can never have the admin role. Restaurant pickup points start at the supplied center. Rider locations are unset until the rider sends a valid ping in the location phase.
 
 Webhook body
 
@@ -84,7 +108,15 @@ The header is `X-Signature: t=<unix seconds>,v1=<hex signature>`. Compute HMAC-S
 
 ### M1. Authentication and authorization
 
-Use JWT authentication for customer, restaurant, rider and admin roles. Enforce role permissions and resource ownership, validate input, return consistent errors, hash passwords securely and implement evaluation actor generation.
+Use JWT authentication for customer, restaurant, rider, and admin roles. Phase 1 implements identity, password login, bearer authentication, role and ownership helpers, consistent errors, and evaluation actor generation. M1 also requires applying these checks to later business endpoints.
+
+Project authorization policy for future routes
+
+- Customers create orders and can read, track, and ask support about their own orders.
+- Restaurants view their own orders, accept them when paid, and mark their own accepted orders ready.
+- Riders update their own location, view and accept their own offers, and update pickup and delivery of assigned orders.
+- Admins can access explicitly authorized operational data and operations. Every role uses the same identity boundary and admins have no automatic impersonation permission.
+- Unauthenticated calls return HTTP 401 with a bearer challenge. Role and visible ownership failures return HTTP 403. Protected lookups can return HTTP 404 to conceal resource existence.
 
 ### M2. Order lifecycle
 
@@ -130,5 +162,5 @@ Dispatch decision timelines, order event history, assignment explanations, opera
 - Confirm evaluator-defined schemas for order creation, status changes, location pings, offer acceptance and support questions, plus the corresponding response/status codes and extra required order fields.
 - Confirm ID types, exact money units/currency, webhook freshness and retry expectations, lifecycle role and cancellation rules, and idempotency response and conflict semantics.
 - Confirm authentication endpoint conventions, token transport for tracking, SSE event names, payloads and reconnect semantics, and exact AI tool names and argument/response schemas.
-- Confirm evaluation actor endpoint access policy, size limits and coordinates behavior. Preserve the request/response fields already specified.
+- Confirm any environment-specific limits needed beyond the supplied actor generation workloads. Preserve the unauthenticated enabled route and its exact request and response fields.
 - Confirm deployment submission metadata, test login requirements and evaluator acceptance criteria for the bonuses. Track assumptions as proposed until confirmed.

@@ -1,30 +1,21 @@
 # Tomato Live
 
-Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 0 provides the application and infrastructure foundation. The [specification](docs/SPEC.md) records the evaluator-facing contract and planned feature scope.
+Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 1 provides actor identities, password login, bearer authentication, authorization helpers, and evaluator actor generation. The [specification](docs/SPEC.md) records the external contract and remaining scope.
 
 ## Stack
 
-Python 3.12, FastAPI, Pydantic v2 and pydantic-settings, async SQLAlchemy 2, asyncpg, Alembic, PostgreSQL 16 with PostGIS 3.5, Redis 7.4 and Uvicorn. uv manages locked dependencies. Ruff, mypy, pytest and GitHub Actions verify the project.
+Python 3.12, FastAPI, Pydantic v2, async SQLAlchemy 2, asyncpg, Alembic, PostgreSQL 16 with PostGIS, GeoAlchemy2, Redis, Uvicorn, PyJWT, and argon2-cffi. uv manages locked dependencies. Ruff, mypy, pytest, and GitHub Actions verify the project.
 
 ## Run locally with Docker Compose
 
-Install Docker Desktop on Windows and start its Linux engine. For WSL2, enable Docker Desktop integration for your distro or use a Linux Docker Engine with the Compose plugin. Run commands from the repository root unless the example changes directories.
-
-Copy the template using PowerShell:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-Or WSL2:
-
-```bash
-cp .env.example .env
-```
-
-Edit `.env` and set a fresh local `POSTGRES_PASSWORD`. Compose and host commands use this file. The default host ports are 8000 for the API, 5432 for PostgreSQL and 6379 for Redis. Set `API_PORT`, `POSTGRES_PORT` or `REDIS_PORT` to resolve host conflicts, and substitute the chosen API port in the URLs below. All published ports are bound to loopback.
+Start Docker Desktop's Linux engine on Windows. For WSL2, enable Docker Desktop integration for the distro or use Docker Engine with Compose. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run from the repository root.
 
 ```sh
+cd backend
+uv python install 3.12
+uv sync --locked
+uv run --locked python -m app.cli.local_env
+cd ..
 docker compose config --quiet
 docker compose up --build -d --wait
 docker compose ps -a
@@ -32,32 +23,59 @@ curl.exe -fsS http://127.0.0.1:8000/health/live
 curl.exe -fsS http://127.0.0.1:8000/health/ready
 ```
 
-Use `curl` in place of `curl.exe` on WSL2. Open [interactive API docs](http://127.0.0.1:8000/docs). Successful readiness reports `postgres` and `redis` as `up`. A dependency failure returns HTTP 503 with sanitized statuses in `error.details`. Route responses carry `X-Request-ID` for correlation. Request errors expose a stable code, a sanitized message, details and the same request ID. The Compose `migrate` service normally shows `Exited (0)` after applying the baseline. Use `docker compose down` to stop the services while retaining the database volume.
+Use `curl` in WSL2. The initializer uses `.env.example` when creating a local `.env` and fills in missing PostgreSQL and JWT secrets using the system random source. Existing values are preserved. Compose binds the API, database, and Redis ports to loopback. Change `API_PORT`, `POSTGRES_PORT`, or `REDIS_PORT` in `.env` to resolve host conflicts.
 
-## Run the API and migrations from the host
+Open [interactive API docs](http://127.0.0.1:8000/docs). The `migrate` service normally shows `Exited (0)` after applying the current revision. Readiness returns HTTP 503 with sanitized dependency statuses during an outage. Route responses carry `X-Request-ID` for correlation. `docker compose down` stops services and retains the database volume.
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and use the same `.env` created above. To run the host API on a port occupied by the Compose API, stop the Compose API first with `docker compose stop api`.
+## Migrations and host development
+
+Run `docker compose run --rm migrate` from the root to apply migrations explicitly, or run the following from `backend/` with the database running.
 
 ```sh
-docker compose up -d --wait postgres redis
-cd backend
-uv python install 3.12
-uv sync --locked
 uv run --locked --env-file ../.env alembic upgrade head
 uv run --locked --env-file ../.env alembic current
+uv run --locked --env-file ../.env alembic check
 uv run --locked --env-file ../.env uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
-From the root, run `docker compose run --rm migrate` to apply migrations explicitly with service networking. A migration identity must be able to enable PostGIS. The baseline downgrade clears the revision and preserves the extension.
+Stop the Compose API with `docker compose stop api` first if running the host API on port 8000. Use a separate database for downgrade testing. Downgrading `0002_identity` drops identity tables, while rolling back the baseline preserves PostGIS. Provision a migration identity with PostGIS extension privileges when setting up deployment.
 
-Settings are read from the environment. `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_HOST`, `POSTGRES_PORT` and required `POSTGRES_PASSWORD` configure PostgreSQL. `REDIS_HOST`, `REDIS_PORT` and optional `REDIS_PASSWORD` configure Redis. Compose uses an unauthenticated Redis instance on the private project bridge with a loopback-only host port. `READINESS_TIMEOUT_SECONDS` defaults to 2 per dependency. Set `CORS_ORIGINS` to a JSON array of explicit origins such as `["http://localhost:5173"]`. Keep local and deployment secrets out of Git.
+## Authentication and local demo accounts
+
+From `backend/` after migration, provision the four local demo accounts.
+
+```sh
+uv run --locked --env-file ../.env python -m app.cli.demo_accounts
+```
+
+The command generates passwords in the ignored `.env.demo.json` at the repository root. Open that file locally and use the credential for the matching email. The accounts are `customer@example.com`, `restaurant@example.com`, `rider@example.com`, and `admin@example.com`. Rerunning the command verifies existing accounts and preserves their credentials. Run it against the local development database.
+
+Use `POST /api/auth/login` with an email and password. Copy the returned `access_token` into Swagger's **Authorize** dialog or send it in the `Authorization: Bearer <token>` header. `GET /api/auth/me` returns the current actor's ID, role, and applicable profile fields. Public evaluation demo account distribution is pending deployment.
+
+## Evaluation actors
+
+Set `ENABLE_EVAL_ACTORS=true` in the ignored local `.env` when exercising evaluator behavior and rerun `docker compose up -d --wait` to recreate the API with that setting. Set the same flag in the evaluation deployment environment. The route is hidden and returns HTTP 404 when disabled.
+
+When enabled, `POST /api/eval/actors` accepts the [exact request and response contract](docs/SPEC.md#external-api-contract) without an authorization header. It issues time-limited tokens for customers, restaurants, and riders. Rider identities include capacity and become dispatch-eligible only after a valid location ping in a later phase.
+
+| Setting | Local default or purpose |
+| --- | --- |
+| `JWT_SECRET` | Required at API startup. Use a randomly generated secret of at least 32 characters. |
+| `JWT_ISSUER`, `JWT_AUDIENCE` | `tomato-live` and `tomato-live-api`. |
+| `ACCESS_TOKEN_TTL_MINUTES`, `EVAL_TOKEN_TTL_MINUTES` | 60 minutes and 720 minutes. |
+| `ENABLE_EVAL_ACTORS` | `false`. |
+| `EVAL_MAX_RIDERS`, `EVAL_MAX_RESTAURANTS`, `EVAL_MAX_CUSTOMERS`, `EVAL_MAX_CAPACITY` | 1000 riders, 100 restaurants, 1000 customers, and 20 slots per rider. |
+| `POSTGRES_*`, `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Connection settings. The loopback-only Compose Redis uses local unauthenticated access. |
+| `CORS_ORIGINS`, `READINESS_TIMEOUT_SECONDS` | JSON array of explicit origins, such as `["http://localhost:5173"]`, and readiness budget per dependency, 2 seconds by default. |
 
 ## Checks
 
-From `backend/`:
+Run from `backend/`.
 
 ```sh
+uv lock --check
 uv sync --locked
+uv pip check
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked mypy
@@ -65,34 +83,37 @@ uv run --locked pytest -m "not integration" --cov=app --cov-report=term-missing
 uv run --locked alembic upgrade head --sql
 ```
 
-Run the integration smoke tests after starting PostgreSQL and Redis and applying the migration. Set the opt-in variable in the same shell.
+For integration tests, have Compose PostgreSQL and Redis running and create a separate database from the repository root. Use your configured PostgreSQL user if it differs from the default.
+
+```sh
+docker compose exec -T postgres createdb -U tomato_live -T template0 tomato_identity_test
+cd backend
+```
 
 PowerShell:
 
 ```powershell
+$env:POSTGRES_DB = 'tomato_identity_test'
 $env:TOMATO_RUN_INTEGRATION = '1'
+uv run --locked --env-file ../.env alembic upgrade head
 uv run --locked --env-file ../.env pytest -m integration
-Remove-Item Env:TOMATO_RUN_INTEGRATION
+Remove-Item Env:POSTGRES_DB, Env:TOMATO_RUN_INTEGRATION
 ```
 
 WSL2:
 
 ```bash
-TOMATO_RUN_INTEGRATION=1 uv run --locked --env-file ../.env pytest -m integration
+POSTGRES_DB=tomato_identity_test uv run --locked --env-file ../.env alembic upgrade head
+POSTGRES_DB=tomato_identity_test TOMATO_RUN_INTEGRATION=1 uv run --locked --env-file ../.env pytest -m integration
 ```
-
-CI runs these quality checks plus the migration against a fresh database and the service integration smoke tests.
 
 ## Feature checklist
 
-- [x] FastAPI factory and lifecycle, OpenAPI, liveness and bounded readiness
-- [x] Async persistence and Redis foundations, local containers and PostGIS migration
-- [x] Locked tooling, tests, CI configuration and persistent engineering docs
-- [ ] Authentication, evaluation actors, orders, payments and location ingestion
-- [ ] Dispatch and worker, SSE and ETA, AI support, simulator, bonus features and frontend
+- [x] Application foundation, health checks, repeatable infrastructure, and database migrations
+- [x] Identity, password authentication, bearer authorization helpers, and evaluation actors
+- [ ] Orders, transactional idempotency, payments, and rider location
+- [ ] Dispatch, SSE and ETA, AI support, simulator, bonuses, and frontend
 
-**Test login information** Pending authentication and evaluation actor implementation.
+**Deployment information** Pending deployment phase. The API above runs locally.
 
-**Deployment information** Pending deployment phase. There is no public API URL yet.
-
-See [architecture](ARCHITECTURE.md), [specification](docs/SPEC.md), [phase status](docs/STATUS.md) and [AI usage](docs/AI_USAGE.md).
+See [architecture](ARCHITECTURE.md), [specification](docs/SPEC.md), [phase status](docs/STATUS.md), and [AI usage](docs/AI_USAGE.md).

@@ -1,34 +1,30 @@
 # Phase status
 
-## Phase 0 complete — December 21, 2026
+## Phase 1 complete — December 21, 2026
 
-- FastAPI factory, environment settings, async PostgreSQL session factory and Redis client lifecycle.
-- UTC JSON logs, correlation IDs, sanitized route errors, explicit CORS origins, OpenAPI docs and independent liveness and bounded readiness probes.
-- Compose with an explicit migration service, non-root backend image, persistent PostgreSQL volume and loopback-only port bindings.
-- Locked dependencies, Ruff and strict mypy, unit and real-service tests, GitHub Actions configuration, architecture and project instructions.
+- Actors and rider and restaurant profiles in PostgreSQL. Alembic revision `0002_identity` adds the identity schema and the restaurant pickup GiST index.
+- Argon2id password login, HS256 bearer authentication, PostgreSQL-authoritative actor identity, and role and ownership helpers.
+- Atomic evaluation actor generation behind `ENABLE_EVAL_ACTORS`, disabled by default. The enabled route issues token-only identities and never creates admins.
+- Repeatable local demo provisioning for all four roles and safe Swagger authentication documentation. Local credentials are in ignored files.
 
-## Verification
+## Observed verification
 
-| Check | Observed result |
+| Check | Result |
 | --- | --- |
-| `uv lock --check` and `uv pip check` | Lock current. Installed packages compatible. |
-| Ruff lint and format check, strict mypy | Passed across 18 Python files. |
-| `pytest -m "not integration" --cov=app` | 20 passed. 97% application statement coverage. |
-| `pytest -m integration` | Two passed against PostgreSQL 16.9, PostGIS 3.5.2 and Redis 7.4.12. Verified spatial SQL, active revision, readiness and sanitized connection failure. |
-| Alembic offline and online checks | Rendered upgrade SQL. On a fresh database, enabled PostGIS, downgraded to base while retaining the extension and reapplied head. |
-| Docker Compose configuration and build | Validated configuration, built and started the stack, observed healthy services and migration exit 0. Verified liveness, readiness and docs over HTTP and API container UID 10001. |
-| Wrong PostgreSQL password | HTTP 503 with PostgreSQL down and Redis up. |
-| Redis outage in Compose | Liveness stayed HTTP 200. Readiness returned 503 and recovered when Redis restarted. |
-| actionlint 1.7.12 | Workflow validation passed locally. See [GitHub Actions](https://github.com/YashasviJadav03/tomato-live/actions) for hosted results. |
+| uv lock, locked sync, installed package compatibility, Ruff lint and formatting, strict mypy, actionlint | Passed. |
+| Python tests against PostgreSQL 16.9, PostGIS 3.5.2, and Redis 7.4.12 | 70 passed, including 43 unit and 27 integration tests. Combined application statement coverage was 96%. |
+| Alembic | Existing development database upgraded from `0001_enable_postgis` to `0002_identity`. Fresh isolated database upgraded, downgraded one revision with PostGIS retained, and re-upgraded. Offline SQL rendered and `alembic check` found no drift. |
+| Docker and real HTTP | Compose configuration, build and startup passed. After the API container restarted and became healthy, both health endpoints, Swagger, enabled evaluation, and login plus bearer identity for all four local demo roles returned HTTP 200. The local stack remains running. |
+| Evaluation batch | One localhost HTTP request took 425.5 ms on Windows with PostgreSQL/PostGIS in Docker. HTTP 200 returned 100 riders with capacity 2, 10 restaurants, and 300 customers. All 410 IDs were distinct and every token authenticated. Geography and persisted rows were verified and the exercise's rows were removed from the isolated database. A separate controlled PostGIS insert failure verified rollback. |
 
-Verification used Windows PowerShell, Docker Desktop and Python 3.12.13 on the host. The container ran Python 3.12.16. Compose configuration also validated inside Ubuntu on WSL2. The full WSL2 startup and test walkthrough remains unverified.
+See [GitHub Actions](https://github.com/YashasviJadav03/tomato-live/actions) for hosted runs. Phase 0 foundation results are recorded in commit `af62d66`.
 
 ## Pending and open
 
-All business functionality is pending, including authentication and actor provisioning, orders, payments, rider locations, dispatch, tracking, AI support, simulator, bonuses and UI. The [public repository](https://github.com/YashasviJadav03/tomato-live) is available. Test logins and deployment are pending later phases. Database readiness checks connectivity, while migration state is verified separately through deployment startup and integration tests.
+M1 still needs role and ownership checks at the business endpoints. Evaluator actors have no rider location until the location phase. The unauthenticated evaluator route is intended for the evaluation environment. Distributed rate limiting, actor cleanup and public demo account distribution remain future work. No external API deployment is recorded.
 
-See [the contract questions](SPEC.md#compatibility-questions) for missing evaluator schemas, money units, SSE details, actor access policy and AI tool names.
+See [compatibility questions](SPEC.md#compatibility-questions) for request schemas, money units, SSE details, and support tool names.
 
 ## Next phase
 
-Implement authentication and ownership boundaries, evaluation actors behind an environment flag, and initial domain models and migrations. Confirm evaluator-facing schema questions as each endpoint is introduced.
+Implement transactional orders, request fingerprinting and idempotent creation. Add the signed payment webhook with provider replay protection and enforce restaurant acceptance only after successful payment.

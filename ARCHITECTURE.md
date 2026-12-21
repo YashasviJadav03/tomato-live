@@ -2,12 +2,12 @@
 
 ## System boundaries
 
-Phase 0 implements one FastAPI process with typed settings, lifecycle-owned async connections, health endpoints and a PostGIS baseline migration. The diagrams label proposed flows and components explicitly.
+The FastAPI process implements health, identity, authentication, and optional evaluation actor generation. Its lifespan owns async connection resources and the password verifier. The diagrams label proposed flows and components explicitly.
 
 ```mermaid
 flowchart LR
-    Client["Clients and evaluator"] --> API["FastAPI / implemented health and docs"]
-    API --> DB[("PostgreSQL 16 / PostGIS")]
+    Client["Clients and evaluator"] --> API["FastAPI / health, auth, and evaluation"]
+    API -- "Identity and profile reads and writes" --> DB[("PostgreSQL 16 / PostGIS")]
     API --> Cache[("Redis")]
     Migration["Alembic one-shot migration"] --> DB
     API -. "planned order writes, jobs, outbox" .-> DB
@@ -16,7 +16,7 @@ flowchart LR
     API -. "planned authenticated SSE and support" .-> Client
 ```
 
-The modular monolith keeps HTTP adaptation, domain rules and database transactions within one backend. Future modules follow authentication and actors, orders and payments, rider location and dispatch, tracking, and support. Routes validate and authorize. Application services own domain rules and transaction boundaries. The worker shares settings and transaction logic and runs as a separate process with its own lifecycle. HTTP handlers record READY and enqueue work within the same transaction.
+The modular monolith keeps HTTP adaptation, domain rules and database transactions within one backend. Identity and evaluation are implemented modules. Orders and payments, rider location and dispatch, tracking, and support are planned modules. Routes validate and authorize. Application services own domain rules and transaction boundaries. The worker shares settings and transaction logic and runs as a separate process with its own lifecycle. HTTP handlers record READY and enqueue work within the same transaction.
 
 ## Implemented foundation
 
@@ -24,11 +24,48 @@ The application factory reads environment settings and opens engine and Redis cl
 
 Compose waits for PostgreSQL before running Alembic as a one-shot migration and starts the API after migration success and Redis health. The migration enables PostGIS and preserves it on downgrade. Application import and startup do not migrate. For deployment, plan a migration identity with extension/schema privileges and a less privileged runtime identity.
 
+## Implemented identity and authorization
+
+```mermaid
+erDiagram
+    ACTORS ||--o| RIDER_PROFILES : "rider profile"
+    ACTORS ||--o| RESTAURANT_PROFILES : "restaurant profile"
+    ACTORS {
+      uuid id PK
+      string role
+      string email UK
+      string password_hash
+      boolean is_active
+      boolean is_evaluation
+      timestamptz created_at
+      timestamptz updated_at
+    }
+    RIDER_PROFILES {
+      uuid actor_id PK,FK
+      int capacity
+      timestamptz created_at
+    }
+    RESTAURANT_PROFILES {
+      uuid actor_id PK,FK
+      string name
+      geography pickup_location
+      timestamptz created_at
+    }
+```
+
+An actor stores a lowercase role and either password credentials with a normalized unique email or token-only evaluation identity. Database checks enforce role and credential form, forbid evaluation admins, and require positive rider capacity. Evaluation and demo provisioning couple a role-specific profile to its actor in the same transaction. Restaurant pickup points use WGS 84 geography with a GiST index. Actor deletion cascades to the two profile tables. Prefer deactivating actors once audited business records reference them, and use explicit retention policies for those records.
+
+Password login uses salted Argon2id with 19 MiB, two passes, and one lane, following the OWASP minimum for this parameter set. Each process allows four concurrent verification jobs on worker threads. Missing accounts use a randomly generated dummy hash with the same parameters. Password login and evaluation responses carry `Cache-Control: no-store`. [OWASP password storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#argon2id)
+
+The API verifies HS256 JWT signatures, mandatory claims, issuer, audience, and time bounds through PyJWT. It resolves the UUID to an active PostgreSQL actor on each authenticated request, including a role match with the signed claim. Endpoint policies separately require allowed roles or resource ownership. Elevated roles are named explicitly by each resource policy. [PyJWT API reference](https://pyjwt.readthedocs.io/en/stable/api.html)
+
+Evaluation generation issues local UUIDs and tokens and runs up to three bulk insert calls, one per table, in a single transaction. Restaurant points start at the requested center. Rider profiles provide capacity without supplying a rider location or freshness. The route is registered only when enabled at startup.
+
 ## Planned data model
 
 | Records | Relationships and constraints |
 | --- | --- |
-| Actors and role profiles | Customer places orders, restaurant owns orders, rider profile defines capacity. |
+| Order ownership | Orders reference customer and restaurant actors. Rider assignments reference rider actors. |
 | Orders, status history, idempotency | History belongs to order. Uniquely scope idempotency keys to caller and operation. Store request fingerprint and response identity. |
 | Payment and provider events | Record exact amount and separate payment state. Uniquely identify provider events. |
 | Rider latest location | One WGS 84 geography point and accepted server timestamp per rider. |
