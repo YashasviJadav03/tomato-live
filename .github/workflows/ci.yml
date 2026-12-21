@@ -1,0 +1,64 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.26"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Lint and formatting
+        run: |
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
+      - name: Type check
+        run: uv run --locked mypy
+      - name: Unit tests
+        run: uv run --locked pytest -m "not integration" --cov=app --cov-report=term-missing
+      - name: Generate a disposable database password
+        run: |
+          password="$(openssl rand -hex 24)"
+          printf '::add-mask::%s\n' "$password"
+          printf 'POSTGRES_PASSWORD=%s\n' "$password" >> "$GITHUB_ENV"
+      - name: Start healthy PostgreSQL and Redis services
+        working-directory: .
+        run: docker compose up -d --wait --wait-timeout 90 postgres redis
+      - name: Create a database without a preinstalled extension
+        working-directory: .
+        run: docker compose exec -T postgres createdb -U tomato_live -T template0 tomato_migration_check
+      - name: Verify Alembic upgrade, downgrade and integration
+        env:
+          POSTGRES_DB: tomato_migration_check
+          TOMATO_RUN_INTEGRATION: "1"
+        run: |
+          uv run --locked alembic upgrade head
+          uv run --locked alembic downgrade base
+          extension="$(docker compose -f ../compose.yaml exec -T postgres psql -U tomato_live -d "$POSTGRES_DB" -Atc "SELECT 1 FROM pg_extension WHERE extname = 'postgis'")"
+          test "$extension" = 1
+          uv run --locked alembic upgrade head
+          uv run --locked pytest -m integration
+      - name: Stop test services
+        if: ${{ always() && env.POSTGRES_PASSWORD != '' }}
+        working-directory: .
+        run: docker compose down
