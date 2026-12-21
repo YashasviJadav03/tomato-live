@@ -1,20 +1,20 @@
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Literal, cast
+from typing import Literal, cast
 
 from asyncpg import PostgresError
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.config import Settings
+from app.api.dependencies import AppResources, AppSettings
 from app.core.errors import ErrorEnvelope, error_response
 from app.core.resources import Resources
 
-router = APIRouter(prefix="/health", tags=["health"])
+router = APIRouter(prefix="/health", tags=["Health"])
 DependencyStatus = Literal["up", "down", "timeout"]
 
 
@@ -30,10 +30,6 @@ class Dependencies(BaseModel):
 class ReadinessResponse(BaseModel):
     status: Literal["ready"] = "ready"
     dependencies: Dependencies
-
-
-async def get_resources(request: Request) -> Resources:
-    return cast(Resources, request.app.state.resources)
 
 
 async def check_postgres(resources: Resources) -> None:
@@ -67,9 +63,9 @@ async def live() -> LivenessResponse:
 
 @router.get("/ready", response_model=ReadinessResponse, responses={503: {"model": ErrorEnvelope}})
 async def ready(
-    request: Request, resources: Annotated[Resources, Depends(get_resources)]
+    request: Request, resources: AppResources, settings: AppSettings
 ) -> ReadinessResponse | JSONResponse:
-    settings = cast(Settings, request.app.state.settings)
+
     postgres, redis = await asyncio.gather(
         probe(check_postgres, resources, settings.readiness_timeout_seconds),
         probe(check_redis, resources, settings.readiness_timeout_seconds),

@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator
+from secrets import token_urlsafe
 
 import pytest
 import pytest_asyncio
@@ -32,7 +33,11 @@ async def client(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[AsyncClient]:
     monkeypatch.setattr(health, "check_postgres", available)
     monkeypatch.setattr(health, "check_redis", available)
     app = create_app(
-        Settings(postgres_password=SecretStr("unit-test-value"), readiness_timeout_seconds=0.02)
+        Settings(
+            postgres_password=SecretStr("unit-test-value"),
+            jwt_secret=SecretStr(token_urlsafe(48)),
+            readiness_timeout_seconds=0.02,
+        )
     )
     async with (
         app.router.lifespan_context(app),

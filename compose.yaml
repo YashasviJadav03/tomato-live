@@ -1,7 +1,7 @@
 x-backend: &backend
   image: tomato-live-backend:local
   build: ./backend
-  environment:
+  environment: &backend-environment
     POSTGRES_HOST: postgres
     POSTGRES_PORT: "5432"
     POSTGRES_DB: ${POSTGRES_DB:-tomato_live}
@@ -51,6 +51,18 @@ services:
 
   api:
     <<: *backend
+    environment:
+      <<: *backend-environment
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_ISSUER: ${JWT_ISSUER:-tomato-live}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-tomato-live-api}
+      ACCESS_TOKEN_TTL_MINUTES: ${ACCESS_TOKEN_TTL_MINUTES:-60}
+      EVAL_TOKEN_TTL_MINUTES: ${EVAL_TOKEN_TTL_MINUTES:-720}
+      ENABLE_EVAL_ACTORS: ${ENABLE_EVAL_ACTORS:-false}
+      EVAL_MAX_RIDERS: ${EVAL_MAX_RIDERS:-1000}
+      EVAL_MAX_RESTAURANTS: ${EVAL_MAX_RESTAURANTS:-100}
+      EVAL_MAX_CUSTOMERS: ${EVAL_MAX_CUSTOMERS:-1000}
+      EVAL_MAX_CAPACITY: ${EVAL_MAX_CAPACITY:-20}
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:

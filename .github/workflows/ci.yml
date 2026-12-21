@@ -36,11 +36,14 @@ jobs:
         run: uv run --locked mypy
       - name: Unit tests
         run: uv run --locked pytest -m "not integration" --cov=app --cov-report=term-missing
-      - name: Generate a disposable database password
+      - name: Generate disposable test secrets
         run: |
           password="$(openssl rand -hex 24)"
           printf '::add-mask::%s\n' "$password"
           printf 'POSTGRES_PASSWORD=%s\n' "$password" >> "$GITHUB_ENV"
+          jwt_secret="$(openssl rand -hex 32)"
+          printf '::add-mask::%s\n' "$jwt_secret"
+          printf 'JWT_SECRET=%s\n' "$jwt_secret" >> "$GITHUB_ENV"
       - name: Start healthy PostgreSQL and Redis services
         working-directory: .
         run: docker compose up -d --wait --wait-timeout 90 postgres redis
@@ -53,10 +56,15 @@ jobs:
           TOMATO_RUN_INTEGRATION: "1"
         run: |
           uv run --locked alembic upgrade head
+          uv run --locked alembic check
+          uv run --locked alembic downgrade 0001_enable_postgis
+          tables="$(docker compose -f ../compose.yaml exec -T postgres psql -U tomato_live -d "$POSTGRES_DB" -Atc "SELECT to_regclass('actors') IS NULL")"
+          test "$tables" = t
           uv run --locked alembic downgrade base
           extension="$(docker compose -f ../compose.yaml exec -T postgres psql -U tomato_live -d "$POSTGRES_DB" -Atc "SELECT 1 FROM pg_extension WHERE extname = 'postgis'")"
           test "$extension" = 1
           uv run --locked alembic upgrade head
+          uv run --locked alembic check
           uv run --locked pytest -m integration
       - name: Stop test services
         if: ${{ always() && env.POSTGRES_PASSWORD != '' }}

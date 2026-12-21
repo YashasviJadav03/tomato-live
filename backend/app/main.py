@@ -7,38 +7,51 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
 
-from app.api.health import router
+from app.api.health import router as health_router
+from app.auth.passwords import PasswordVerifier
+from app.auth.router import router as auth_router
+from app.auth.security import TokenSigner
 from app.core.config import Settings
-from app.core.errors import http_error, validation_error
+from app.core.errors import PublicError, http_error, public_error, validation_error
 from app.core.logging import application_logger
 from app.core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from app.core.resources import open_resources
+from app.evaluation.router import router as evaluation_router
 
 
 def create_app(
     settings: Settings | None = None, *, logger: logging.Logger | None = None
 ) -> FastAPI:
     config = settings if settings is not None else Settings.from_environment()
+    if config.jwt_secret is None:
+        raise ValueError("JWT_SECRET must be configured before starting the API")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with open_resources(config) as resources:
+            app.state.password_verifier = await PasswordVerifier.create()
             app.state.resources = resources
             try:
                 yield
             finally:
                 del app.state.resources
+                del app.state.password_verifier
 
     app = FastAPI(
         title="Tomato Live",
-        description="Delivery dispatch and live tracking API. Phase 0 exposes service health.",
-        version="0.1.0",
+        description="Identity, bearer authentication and service health for Tomato Live.",
+        version="0.2.0",
         lifespan=lifespan,
     )
     app.state.settings = config
+    app.state.token_signer = TokenSigner(config.jwt_secret, config.jwt_issuer, config.jwt_audience)
     app.add_exception_handler(RequestValidationError, validation_error)
     app.add_exception_handler(HTTPException, http_error)
-    app.include_router(router)
+    app.add_exception_handler(PublicError, public_error)
+    app.include_router(health_router)
+    app.include_router(auth_router)
+    if config.enable_eval_actors:
+        app.include_router(evaluation_router)
     app.add_middleware(
         RequestContextMiddleware, logger=logger if logger is not None else application_logger()
     )

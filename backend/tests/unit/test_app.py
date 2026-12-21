@@ -1,6 +1,7 @@
 import json
 from collections.abc import AsyncIterator
 from io import StringIO
+from secrets import token_urlsafe
 from uuid import UUID
 
 import pytest
@@ -30,6 +31,7 @@ def app(log_stream: StringIO) -> FastAPI:
     application = create_app(
         Settings(
             postgres_password=SecretStr("unit-test-value"),
+            jwt_secret=SecretStr(token_urlsafe(48)),
             cors_origins=("http://localhost:5173",),
         ),
         logger=application_logger(log_stream),

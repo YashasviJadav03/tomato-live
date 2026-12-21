@@ -19,6 +19,16 @@ class Settings(BaseSettings):
     redis_password: SecretStr | None = None
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
     cors_origins: tuple[str, ...] = ()
+    jwt_secret: SecretStr | None = Field(default=None, min_length=32)
+    jwt_issuer: str = Field(default="tomato-live", min_length=1, max_length=255)
+    jwt_audience: str = Field(default="tomato-live-api", min_length=1, max_length=255)
+    access_token_ttl_minutes: int = Field(default=60, ge=1, le=1440)
+    eval_token_ttl_minutes: int = Field(default=720, ge=1, le=1440)
+    enable_eval_actors: bool = False
+    eval_max_riders: int = Field(default=1000, ge=1, le=5000)
+    eval_max_restaurants: int = Field(default=100, ge=1, le=5000)
+    eval_max_customers: int = Field(default=1000, ge=1, le=5000)
+    eval_max_capacity: int = Field(default=20, ge=1, le=1000)
 
     @field_validator("cors_origins")
     @classmethod
