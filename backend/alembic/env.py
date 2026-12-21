@@ -1,15 +1,24 @@
 import asyncio
 
+from alembic.runtime.environment import NameFilterParentNames, NameFilterType
 from sqlalchemy.engine import Connection
 from sqlalchemy.pool import NullPool
 
 from alembic import context
+from app.actors.models import Base
 from app.core.config import Settings
 from app.db.engine import make_engine
 
 
+def include_name(name: str | None, type_: NameFilterType, parents: NameFilterParentNames) -> bool:
+    # PostGIS owns this table. Autogeneration must never propose dropping it.
+    return type_ != "table" or name != "spatial_ref_sys"
+
+
 def run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection)
+    context.configure(
+        connection=connection, target_metadata=Base.metadata, include_name=include_name
+    )
     with context.begin_transaction():
         context.run_migrations()
 
@@ -24,7 +33,7 @@ async def run_online() -> None:
 
 
 if context.is_offline_mode():
-    context.configure(dialect_name="postgresql")
+    context.configure(dialect_name="postgresql", target_metadata=Base.metadata)
     with context.begin_transaction():
         context.run_migrations()
 else:
