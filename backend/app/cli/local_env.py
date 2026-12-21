@@ -12,7 +12,7 @@ def initialize_local_env(path: Path) -> None:
     configured = dotenv_values(source, interpolate=False)
     newline = b"\r\n" if b"\r\n" in original else b"\n"
     updated = original
-    for key in ("POSTGRES_PASSWORD", "JWT_SECRET"):
+    for key in ("POSTGRES_PASSWORD", "JWT_SECRET", "PAYMENT_WEBHOOK_SECRET"):
         if configured.get(key):
             continue
         line = f"{key}={token_urlsafe(48)}".encode()

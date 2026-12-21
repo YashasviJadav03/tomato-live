@@ -8,9 +8,10 @@ from uuid import uuid4
 from pydantic import Field, RootModel, SecretStr
 from sqlalchemy import select
 
-from app.actors.models import Actor, ActorRole, RestaurantProfile, RiderProfile, pickup_point
+from app.actors.models import Actor, ActorRole, RestaurantProfile, RiderProfile
 from app.auth.passwords import hash_password, password_matches
 from app.core.config import Settings
+from app.core.geography import geography_point
 from app.core.resources import open_resources
 
 DEMO_EMAILS = {role: f"{role.value}@example.com" for role in ActorRole}
@@ -80,7 +81,7 @@ async def provision_demo(settings: Settings, credential_file: Path) -> None:
                     RestaurantProfile(
                         actor_id=actor_id,
                         name="Tomato Live demo restaurant",
-                        pickup_location=pickup_point(lat=23.0225, lng=72.5714),
+                        pickup_location=geography_point(lat=23.0225, lng=72.5714),
                     )
                 )
         await session.flush()

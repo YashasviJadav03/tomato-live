@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
 
-from geoalchemy2 import Geography, WKTElement
+from geoalchemy2 import Geography
 from geoalchemy2.elements import WKBElement
 from sqlalchemy import (
     CheckConstraint,
@@ -93,7 +93,3 @@ class RestaurantProfile(Base):
         Geography(geometry_type="POINT", srid=4326, spatial_index=False)
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-
-def pickup_point(*, lat: float, lng: float) -> WKTElement:
-    return WKTElement(f"POINT({lng} {lat})", srid=4326)

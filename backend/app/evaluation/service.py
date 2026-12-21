@@ -3,10 +3,11 @@ from uuid import uuid4
 from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.actors.models import Actor, ActorRole, RestaurantProfile, RiderProfile, pickup_point
+from app.actors.models import Actor, ActorRole, RestaurantProfile, RiderProfile
 from app.auth.security import TokenSigner
 from app.core.config import Settings
 from app.core.errors import PublicError
+from app.core.geography import geography_point
 from app.evaluation.schemas import EvaluationRequest, EvaluationResponse, IssuedActor, IssuedRider
 
 
@@ -63,7 +64,7 @@ async def provision_actors(
                 [{"actor_id": rider.id, "capacity": rider.capacity} for rider in riders],
             )
         if restaurants:
-            point = pickup_point(lat=batch.near.lat, lng=batch.near.lng)
+            point = geography_point(lat=batch.near.lat, lng=batch.near.lng)
             await session.execute(
                 insert(RestaurantProfile),
                 [

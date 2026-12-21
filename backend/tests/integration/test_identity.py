@@ -358,7 +358,7 @@ async def test_batch_rolls_back_actors_and_riders_on_postgis_insert_failure(
     def invalid_pickup(*, lat: float, lng: float) -> WKTElement:
         return WKTElement("LINESTRING(0 0,1 1)", srid=4326)
 
-    monkeypatch.setattr(service, "pickup_point", invalid_pickup)
+    monkeypatch.setattr(service, "geography_point", invalid_pickup)
     result = await api.client.post("/api/eval/actors", json=BATCH)
     assert result.status_code == 500 and result.json()["error"]["code"] == "INTERNAL_ERROR"
     assert "LINESTRING" not in result.text and "LINESTRING" not in api.log_stream.getvalue()

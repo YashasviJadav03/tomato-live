@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     jwt_audience: str = Field(default="tomato-live-api", min_length=1, max_length=255)
     access_token_ttl_minutes: int = Field(default=60, ge=1, le=1440)
     eval_token_ttl_minutes: int = Field(default=720, ge=1, le=1440)
+    payment_webhook_secret: SecretStr | None = None
+    payment_webhook_tolerance_seconds: int = Field(default=300, ge=1, le=3600)
     enable_eval_actors: bool = False
     eval_max_riders: int = Field(default=1000, ge=1, le=5000)
     eval_max_restaurants: int = Field(default=100, ge=1, le=5000)

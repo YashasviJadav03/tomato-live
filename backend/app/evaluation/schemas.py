@@ -3,12 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
-class Coordinates(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    lat: Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False, strict=True)]
-    lng: Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False, strict=True)]
+from app.core.geography import Coordinates
 
 
 class EvaluationRequest(BaseModel):

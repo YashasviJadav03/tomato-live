@@ -17,6 +17,8 @@ from app.core.logging import application_logger
 from app.core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from app.core.resources import open_resources
 from app.evaluation.router import router as evaluation_router
+from app.orders.router import router as orders_router
+from app.payments.router import router as payments_router
 
 
 def create_app(
@@ -39,8 +41,8 @@ def create_app(
 
     app = FastAPI(
         title="Tomato Live",
-        description="Identity, bearer authentication and service health for Tomato Live.",
-        version="0.2.0",
+        description="Tomato Live identity, order lifecycle, payments, and service health.",
+        version="0.3.0",
         lifespan=lifespan,
     )
     app.state.settings = config
@@ -50,6 +52,8 @@ def create_app(
     app.add_exception_handler(PublicError, public_error)
     app.include_router(health_router)
     app.include_router(auth_router)
+    app.include_router(orders_router)
+    app.include_router(payments_router)
     if config.enable_eval_actors:
         app.include_router(evaluation_router)
     app.add_middleware(
