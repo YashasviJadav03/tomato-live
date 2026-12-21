@@ -1,40 +1,25 @@
 # Phase status
 
-## Phase 2 complete — December 21, 2026
+## Phase 3 complete — December 21, 2026
 
-- Customer checkout with transactional idempotency, itemized and total-only INR minor-unit requests, and role-scoped order reads and lifecycle changes.
-- Signed payment webhooks with exact amount checks, replay protection, and refund review for paid cancelled orders.
-- Alembic `0003_orders` adds orders, items, status history, idempotency, payment events, dispatch jobs, and the transactional outbox. READY atomically enqueues one job.
+- `POST /api/riders/{id}/location` accepts authenticated self-updates with optional timestamped observation ordering. PostgreSQL maintains a single current geography, server freshness and monotonically increasing revision.
+- Alembic `0004_locations` adds the rider profile FK and one GiST index. Candidate filtering uses active rider role, a strict 60-second statement-time window, `ST_DWithin`, exact distance and UUID tie ordering.
+- [Performance notes](PERFORMANCE.md) record the 10,000-row plan experiment, authenticated pings, repeatable commands and observed limitations.
 
 ## Observed verification
 
 | Check | Result |
 | --- | --- |
 | Locked dependencies, compatibility, Ruff lint and format, strict mypy, actionlint | Passed. |
-| Tests with PostgreSQL, PostGIS, and Redis | 148 passed, including 107 unit and 41 integration tests. Combined application statement coverage was 86%. |
-| Alembic | Existing development DB upgraded from `0002_identity`. A fresh isolated DB upgraded, downgraded to Phase 1 with identities and PostGIS retained, and upgraded again. Offline SQL rendered and metadata drift checks passed. |
-| Docker | Compose config, image build, startup, liveness, readiness, and Swagger HTTP checks passed. The local API remains running. |
-| HTTP smoke | Actor generation 200, create 201, matching replay 201, unpaid acceptance 409, payment 200, payment replay 409, paid acceptance 200, READY 200, read 200. Order `b35205ff-e09f-4340-a991-b35de4027e7a` was READY and SUCCEEDED with exactly one PENDING job. |
+| Local tests | 177 passed, including 128 unit and 49 integration. Pytest statement coverage was 76% for all application code, including the separately run benchmark CLIs, and 92% across location modules. |
+| PostgreSQL behavior | Contending first pings produced one row with revisions 1–12. Timestamped contention preserved the newest observation and correct revision count. Candidate reads respected committed visibility and exact freshness boundaries. Forced commit failure left the prior location intact. |
+| Alembic | Development DB upgraded from `0003_orders`. Fresh isolated database upgraded, downgraded to Phase 2 with orders and PostGIS retained, re-upgraded, and passed metadata drift checks. |
+| HTTP and Docker | Compose config, build, startup, health and Swagger passed. Authenticated pings and actual candidate reads demonstrated ordering, exclusions, movement and reconnection. The Phase 2 signed-payment and READY smoke passed with one pending dispatch job. |
 
-### Coordinated PostgreSQL races
+Reviewed the prior order and payment coverage alongside the existing matching/conflicting replay, authorization, duplicate payment, and rollback tests. Those cases were rerun as regressions. New coverage targets location authorization, freshness, races and transactional failure.
 
-The test harness held a database lock and verified that at least two independent request sessions were waiting in PostgreSQL before releasing it.
+See [GitHub Actions](https://github.com/YashasviJadav03/tomato-live/actions) for hosted verification. The local stack remains running.
 
-| Race | Observed result |
-| --- | --- |
-| 20 identical creates | Twenty HTTP 201 responses with one order, reservation, initial history row, and initial outbox event. |
-| 6 conflicting creates | One HTTP 201 and five HTTP 409 responses. |
-| 20 identical payments | One HTTP 200 and nineteen replay conflicts with one payment side effect. |
-| 8 distinct payments against one order | One HTTP 200 and seven already-paid conflicts. |
-| 2 orders with the same payment event ID | One HTTP 200 and one replay conflict. Exactly one order was paid. |
-| 8 READY requests | One HTTP 200 and seven transition conflicts. Exactly one job was inserted. |
-| Two-request payment and acceptance, cancellation and acceptance, and payment and cancellation races | Results matched the serial policy. No unpaid order entered ACCEPTED. The cancelled paid order was flagged for refund review. |
-| Forced write failures | Checkout released the key, payment resubmission succeeded, and failed enqueueing rolled back the READY state, job, history, and event. |
+## Phase 4
 
-See [GitHub Actions](https://github.com/YashasviJadav03/tomato-live/actions) for hosted runs. Phase 1's verification record is in commit `f849fb6`.
-
-## Pending and next phase
-
-The queue holds pending jobs for the future worker. Rider access, pickup, and delivery require real assignments. Refund execution, event publication, SSE, and external deployment are pending. See the [contract questions](SPEC.md#compatibility-questions) for evaluator schema and money-unit uncertainties.
-
-Phase 3 can implement PostGIS rider location ingestion, freshness checks, and indexed candidate selection.
+Use `find_nearby_riders(session, pickup_location, radius_meters, limit, excluded_rider_ids=())` for current geographic candidates. Use `nearby_rider_query(..., eligibility=...)` to add correlated availability, assignment and pending-reservation predicates before LIMIT. The Phase 2 `dispatch_jobs` table already holds due pending jobs, attempts and lease fields. A separate worker still needs to claim jobs, acquire locks in order, revalidate freshness and capacity, issue offers and recover leases. Realtime publishing and tracking are pending.

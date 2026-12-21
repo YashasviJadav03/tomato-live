@@ -16,7 +16,7 @@ flowchart LR
     API -. "planned authenticated SSE and support" .-> Client
 ```
 
-The modular monolith keeps HTTP adaptation, domain rules and database transactions within one backend. Identity, evaluation, orders, and payments are implemented modules. Rider location, dispatch processing, tracking, and support are planned modules. Routes validate and authorize. Application services own domain rules and transaction boundaries. The worker shares settings and transaction logic and runs as a separate process with its own lifecycle. HTTP handlers record READY and enqueue work within the same transaction.
+The modular monolith keeps HTTP adaptation, domain rules and database transactions within one backend. Identity, evaluation, orders, and payments are implemented modules. Rider location and indexed candidate selection are implemented. Dispatch processing, tracking, and support are planned modules. Routes validate and authorize. Application services own domain rules and transaction boundaries. The worker shares settings and transaction logic and runs as a separate process with its own lifecycle. HTTP handlers record READY and enqueue work within the same transaction.
 
 ## Implemented foundation
 
@@ -96,7 +96,6 @@ The order version increases for each committed payment or lifecycle change. Stat
 | Records | Relationships and constraints |
 | --- | --- |
 | Assignment ownership | Rider assignments reference rider actors and orders. |
-| Rider latest location | One WGS 84 geography point and accepted server timestamp per rider. |
 | Offers and assignments | Each offer references an order and a rider. Partial unique constraints protect one active assignment and one pending offer per order. |
 | Tracking history | Future SSE gateway consumes the outbox and supports persisted event recovery. |
 
@@ -125,9 +124,27 @@ Payment remains separate from fulfillment. A paid cancellation or late payment o
 4. Compare database wall-clock time after locks are acquired. PostgreSQL transaction-start time would preserve a stale view of expiry while waiting on a lock. After 30 seconds, expire the offer and release its reservation atomically, then schedule a different eligible rider when available. Prefer refreshing candidates before retrying after the candidate set is exhausted.
 5. If a worker crashes after claiming a job, reclaim it after the lease expires. A generation check prevents an old worker from committing after reclamation. Couple offer creation and job rescheduling to one commit. Use bounded backoff, due-time indexes and age-based prioritization. Any wakeup signal is an optimization over periodic due-job polling.
 
-## Planned location and tracking
+## Current rider location
 
-- Store latest locations as `geography(Point,4326)` with a GiST index. Filter with `ST_DWithin` in meters and a server-time freshness predicate, then rank eligible candidates by distance. Keep latest-only upserts lightweight. Server time defines the 60-second offline threshold and ordering for accepted pings.
+```mermaid
+flowchart LR
+    A["Authenticated rider ping"] --> V["Validate ownership and observation"]
+    V --> W["Atomic PostgreSQL UPSERT"]
+    W --> C["Committed current position"]
+    C --> Q["Indexed restaurant-radius candidate search"]
+```
+
+The write path performs the normal JWT actor lookup and one location UPSERT with RETURNING inside a single transaction. PostgreSQL serializes conflicting updates to the same primary key. Accepted revisions increment there, and the update branch samples `clock_timestamp()` after any conflict wait and keeps freshness monotonic. Untimestamped pings use write order and retain the timestamped watermark. Ignored observations use a fallback read. The result is reported after commit. [PostgreSQL clock functions](https://www.postgresql.org/docs/16/functions-datetime.html)
+
+`rider_locations` stores one WGS 84 geography point per rider profile as longitude followed by latitude. It has one GiST index and no freshness index, since every accepted ping updates freshness. MVCC retains obsolete tuple versions and spatial updates also touch the GiST index. Sustained traffic warrants monitoring dead tuples, table and index growth, and vacuum cadence. The logical row count grows with riders, not pings.
+
+The internal query uses indexed `ST_DWithin`, exact spheroidal meter distance, UUID tie breaking, and statement-time freshness. It reads profile capacity after bounding the result. Future availability, capacity and reservation predicates must be applied before LIMIT through the query builder. Dispatch must lock and revalidate a candidate before allocating capacity. [PostGIS ST_DWithin](https://postgis.net/docs/ST_DWithin.html)
+
+See [the measured plans and workload](docs/PERFORMANCE.md). Future Redis publishing can consume accepted committed results for realtime tracking. The location request currently writes only PostgreSQL and does not generate durable outbox records for pings.
+
+## Planned tracking
+
+
 - Authorize a bearer-token SSE client for each order. Subscribe and recover via event IDs or a database snapshot, deduplicating overlap. Heartbeats keep the stream observable. Durable status and assignment changes flow through the outbox. Redis Pub/Sub distributes live updates across processes and is ephemeral. On reconnect, reload the active assignment, latest location and durable changes from PostgreSQL.
 - Start with a bounded distance/speed ETA estimate computed from the latest valid point and fulfillment phase. Expose unavailable estimates explicitly and only add a routing provider when measured error warrants it.
 - Redis is planned for fan-out and distributed rate limiting. Keep business correctness in PostgreSQL. Carry the rate limiter's outage policy and evaluator burst budgets into the bonus design.

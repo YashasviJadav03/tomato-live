@@ -144,6 +144,18 @@ The payment webhook accepts a body of at most 16 KiB. To sign it, compute HMAC-S
 
 A valid matching payment returns HTTP 200 and sets payment state to SUCCEEDED while preserving fulfillment state. Reusing a processed event ID returns 409 with `PAYMENT_EVENT_REPLAYED`, including reuse for another order. Another event for a paid order returns `ORDER_ALREADY_PAID`. Wrong amounts return `PAYMENT_AMOUNT_MISMATCH`. Verified late payments are recorded and flagged for refund review. Cancelling an already paid order sets the same flag. The lifecycle remains CANCELLED and refund processing is pending.
 
+## Rider location
+
+`POST /api/riders/{id}/location` accepts a bearer token for the active rider identified in the path. Other roles receive HTTP 403 and mismatched rider IDs are concealed with HTTP 404. Coordinates accept finite numbers in the global latitude and longitude ranges. Unknown fields and boolean coordinates are rejected.
+
+```json
+{"lat": 23.0225, "lng": 72.5714}
+```
+
+The HTTP 200 body includes `rider_id`, `accepted`, `last_seen_at`, and `revision`. Optional `recorded_at` is an ISO 8601 observation time with a timezone. Timestamps more than 60 seconds old or five seconds ahead of the PostgreSQL statement time return HTTP 422. Within that window, duplicate and older device observations return `accepted: false` without changing the row, freshness, or revision. An untimestamped ping is accepted in database write order and preserves the device timestamp watermark. Device times never define online status.
+
+Candidates require `last_seen_at > statement_timestamp() - interval '60 seconds'`. At exactly 60 seconds, riders are offline. Candidate selection is internal and respects active rider accounts, distance from the restaurant pickup, exclusions, and an exact-distance sort with UUID tie breaking.
+
 ## Mandatory scope
 
 ### M1. Authentication and authorization

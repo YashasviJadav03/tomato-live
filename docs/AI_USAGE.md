@@ -13,3 +13,7 @@ The project owner supplied the Phase 1 brief and authorized pushing each verifie
 ## December 21, 2026 — Phase 2
 
 The project owner supplied the Phase 2 brief and authorized publishing each verified phase. OpenAI Codex implemented order persistence and lifecycle policy, idempotency, webhook verification, durable enqueueing and events, the migration, the developer smoke test, and PostgreSQL race tests. Codex executed the verification reported in [phase status](STATUS.md). No human review, human-run verification, refund execution, or external API deployment was recorded.
+
+## December 21, 2026 — Phase 3
+
+Codex implemented and verified the location migration, ingest and candidate queries, tests, synthetic workload and measurements, CI changes, and documentation. The project owner supplied the phase requirements. No human-run measurements, live customer locations, or external deployment were recorded.

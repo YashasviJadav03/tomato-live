@@ -1,6 +1,6 @@
 # Tomato Live
 
-Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 2 adds transactional checkout, payment webhooks, order lifecycle updates, and a durable dispatch queue foundation. The [specification](docs/SPEC.md) records the external contract and remaining scope.
+Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 3 adds authenticated current rider locations, a strict freshness cutoff, and internal PostGIS candidate selection. The [specification](docs/SPEC.md) records the external contract and remaining scope.
 
 ## Stack
 
@@ -81,6 +81,10 @@ uv run --locked --env-file ../.env python -m app.cli.order_smoke
 
 The smoke test creates a new order each time and verifies the persisted pending job. It prints statuses and the order ID. The initializer generates a separate `PAYMENT_WEBHOOK_SECRET` for local development. Recreate the API after adding or changing it. Configure the exact evaluator-provided secret in the evaluation environment. `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` defaults to 300 seconds in either direction.
 
+## Rider location
+
+An authenticated rider posts their own `{"lat":23.0225,"lng":72.5714}` to `/api/riders/{id}/location`. An optional ISO 8601 `recorded_at` with an explicit timezone enables device-order checks. See the [location contract](docs/SPEC.md#rider-location) and [local benchmark commands and results](docs/PERFORMANCE.md).
+
 ## Checks
 
 Run from `backend/`.
@@ -125,7 +129,7 @@ POSTGRES_DB=tomato_identity_test TOMATO_RUN_INTEGRATION=1 uv run --locked --env-
 - [x] Application foundation, health checks, repeatable infrastructure, and database migrations
 - [x] Identity, password authentication, bearer authorization helpers, and evaluation actors
 - [x] Orders, transactional idempotency, signed mock payments, and READY enqueueing
-- [ ] Rider location ingestion and spatial candidate selection
+- [x] Rider location ingestion and indexed, freshness-aware candidate selection
 - [ ] Dispatch, SSE and ETA, AI support, simulator, bonuses, and frontend
 
 **Deployment information** Pending deployment phase. The API above runs locally.
