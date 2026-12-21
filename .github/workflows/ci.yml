@@ -57,6 +57,9 @@ jobs:
         run: |
           uv run --locked alembic upgrade head
           uv run --locked alembic check
+          uv run --locked alembic downgrade 0003_orders
+          locations="$(docker compose -f ../compose.yaml exec -T postgres psql -U tomato_live -d "$POSTGRES_DB" -Atc "SELECT to_regclass('rider_locations') IS NULL AND to_regclass('orders') IS NOT NULL")"
+          test "$locations" = t
           uv run --locked alembic downgrade 0002_identity
           identity="$(docker compose -f ../compose.yaml exec -T postgres psql -U tomato_live -d "$POSTGRES_DB" -Atc "SELECT to_regclass('orders') IS NULL AND to_regclass('actors') IS NOT NULL")"
           test "$identity" = t

@@ -4,6 +4,7 @@ from alembic.runtime.environment import NameFilterParentNames, NameFilterType
 from sqlalchemy.engine import Connection
 from sqlalchemy.pool import NullPool
 
+import app.locations.models  # noqa: F401 - Register rider location metadata.
 from alembic import context
 from app.core.config import Settings
 from app.db.engine import make_engine
