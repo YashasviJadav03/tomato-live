@@ -19,13 +19,13 @@
 | Docker Compose configuration and build | Validated configuration, built and started the stack, observed healthy services and migration exit 0. Verified liveness, readiness and docs over HTTP and API container UID 10001. |
 | Wrong PostgreSQL password | HTTP 503 with PostgreSQL down and Redis up. |
 | Redis outage in Compose | Liveness stayed HTTP 200. Readiness returned 503 and recovered when Redis restarted. |
-| actionlint 1.7.12 | Workflow validation passed locally. GitHub-hosted execution is pending publication. |
+| actionlint 1.7.12 | Workflow validation passed locally. See [GitHub Actions](https://github.com/YashasviJadav03/tomato-live/actions) for hosted results. |
 
 Verification used Windows PowerShell, Docker Desktop and Python 3.12.13 on the host. The container ran Python 3.12.16. Compose configuration also validated inside Ubuntu on WSL2. The full WSL2 startup and test walkthrough remains unverified.
 
 ## Pending and open
 
-All business functionality is pending, including authentication and actor provisioning, orders, payments, rider locations, dispatch, tracking, AI support, simulator, bonuses and UI. Test logins, public repository and deployment are pending later phases. Database readiness checks connectivity, while migration state is verified separately through deployment startup and integration tests.
+All business functionality is pending, including authentication and actor provisioning, orders, payments, rider locations, dispatch, tracking, AI support, simulator, bonuses and UI. The [public repository](https://github.com/YashasviJadav03/tomato-live) is available. Test logins and deployment are pending later phases. Database readiness checks connectivity, while migration state is verified separately through deployment startup and integration tests.
 
 See [the contract questions](SPEC.md#compatibility-questions) for missing evaluator schemas, money units, SSE details, actor access policy and AI tool names.
 

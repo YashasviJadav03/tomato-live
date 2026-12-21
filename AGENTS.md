@@ -19,5 +19,5 @@ Tomato Live dispatches food delivery orders and provides live customer tracking.
 
 ## Git and records
 
-- Respect existing work. Inspect staged diffs for secrets and run relevant checks before meaningful, atomic Conventional Commits. Use real commit dates and the configured identity. Push or deploy only when authorized.
+- Respect existing work. Inspect staged diffs for secrets and run relevant checks before meaningful, atomic Conventional Commits. Use real commit dates and the configured identity. After verifying and committing each requested phase, push main to the configured GitHub origin and confirm the remote commit. Deploy only when separately authorized.
 - Update status, relevant specs and architecture, and the AI assistance log with each phase. Distinguish measured results, unexecuted checks, implementation and plans. Record only actual testing and AI use. Never fabricate benchmarks or development history.
