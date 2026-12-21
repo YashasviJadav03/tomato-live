@@ -346,8 +346,8 @@ async def test_signature_and_schema_errors_do_not_consume_event_id(scenario: Sce
         await scenario.client.post(
             "/api/payments/webhook", content=raw, headers=[("X-Signature", signed)] * 2
         ),
-        await scenario.payment(order_id, event_id, delta=-301),
-        await scenario.payment(order_id, event_id, delta=301),
+        await scenario.payment(order_id, event_id, delta=-600),
+        await scenario.payment(order_id, event_id, delta=600),
     ]
     for response in errors:
         assert response.status_code == 401 and code(response) == "INVALID_PAYMENT_SIGNATURE"
