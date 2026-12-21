@@ -1,0 +1,56 @@
+from typing import Self
+from urllib.parse import urlsplit
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import URL
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(hide_input_in_errors=True, frozen=True)
+
+    postgres_host: str = Field(default="127.0.0.1", min_length=1)
+    postgres_port: int = Field(default=5432, ge=1, le=65535)
+    postgres_db: str = Field(default="tomato_live", min_length=1)
+    postgres_user: str = Field(default="tomato_live", min_length=1)
+    postgres_password: SecretStr = Field(min_length=1)
+    redis_host: str = Field(default="127.0.0.1", min_length=1)
+    redis_port: int = Field(default=6379, ge=1, le=65535)
+    redis_password: SecretStr | None = None
+    readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+    cors_origins: tuple[str, ...] = ()
+
+    @field_validator("cors_origins")
+    @classmethod
+    def validate_origins(cls, origins: tuple[str, ...]) -> tuple[str, ...]:
+        for origin in origins:
+            url = urlsplit(origin)
+            if (
+                url.scheme not in {"http", "https"}
+                or url.hostname is None
+                or url.username is not None
+                or url.path
+                or url.query
+                or url.fragment
+                or origin != f"{url.scheme}://{url.netloc}"
+                or any(character.isspace() for character in origin)
+                or "*" in origin
+            ):
+                raise ValueError("CORS origins must be explicit HTTP(S) origins")
+            # Accessing port also rejects malformed or out-of-range values.
+            _ = url.port
+        return origins
+
+    @classmethod
+    def from_environment(cls) -> Self:
+        return cls()
+
+    def database_url(self) -> URL:
+        return URL.create(
+            "postgresql+asyncpg",
+            username=self.postgres_user,
+            password=self.postgres_password.get_secret_value(),
+            host=self.postgres_host,
+            port=self.postgres_port,
+            database=self.postgres_db,
+        )
