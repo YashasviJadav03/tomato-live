@@ -1,0 +1,134 @@
+# Tomato Live project specification
+
+Tomato processes 50,000 food delivery orders per day in one city. When food is ready, the nearest eligible available rider must be offered the order within seconds. Each order can have at most one active assignment, each rider stays within capacity, and customers receive live rider locations and updated ETAs.
+
+## Evaluation and delivery
+
+- The backend API is the highest priority. Automated tests run against the live deployment, followed by a 20-minute technical walkthrough.
+- Scope includes all mandatory and good-to-have requirements and all three bonuses. The additional differentiation items below are planned.
+- Develop December 21–25, 2026. Perform final verification December 26. Submit by December 27, 2026 at 11:59 PM IST. Keep deployment available through January 31, 2027.
+- The final Git repository must be public with genuine commits across five development days. Keep honest records of dates, benchmarks, tests, AI use and completion.
+- Phase 0 provides repository, tooling, service lifecycle, health, infrastructure, baseline migration and documentation. Business routes are future work.
+
+## Approved stack
+
+Use Python 3.12, FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2.x async, asyncpg, Alembic, PostgreSQL 16, PostGIS, redis-py asyncio, Uvicorn and uv. Add GeoAlchemy2 with spatial models. Use Ruff, mypy, pytest, pytest-asyncio, HTTPX, pytest-cov and GitHub Actions. Add Hypothesis when a property-based test needs it. Use Docker and Docker Compose.
+
+The future frontend uses React, TypeScript, Vite, Tailwind CSS, MapLibre GL JS, TanStack Query and Recharts. Keep one modular monolith with an independently runnable worker. The architecture excludes Kafka, Kubernetes, Celery, RabbitMQ and microservices.
+
+
+## External API contract
+
+Use these public URLs. In FastAPI, write path parameters with braces, e.g. `/api/orders/{id}`. Keep endpoints directly under `/api`. Interactive OpenAPI documentation is at `/docs`. Order JSON includes `id`, `status` and `total`.
+
+| Method and path | Supplied requirements |
+| --- | --- |
+| `POST /api/orders` | Requires `Idempotency-Key`. |
+| `POST /api/orders/:id/status` | Update order lifecycle status. |
+| `POST /api/riders/:id/location` | Ingest a rider location ping. |
+| `POST /api/riders/:id/offers/:offerId/accept` | Accept an offer atomically. |
+| `GET /api/orders/:id` | Return authorized order data. |
+| `GET /api/orders/:id/track` | Authenticated, per-order Server-Sent Events stream. |
+| `GET /api/riders/:id/offers` | Return the offer list below. |
+| `POST /api/eval/actors` | Generate evaluation actors using the shapes below. |
+| `POST /api/payments/webhook` | Verify and process the signed event below. |
+| `POST /api/support/ask` | Answer status and delay questions using real, authorized order data through tool calls. |
+
+Offer list response
+
+```json
+{
+  "offers": [
+    {"offer_id": "...", "order_id": "..."}
+  ]
+}
+```
+
+Evaluation actor request
+
+```json
+{
+  "riders": 100,
+  "restaurants": 10,
+  "customers": 200,
+  "near": {"lat": 23.0225, "lng": 72.5714},
+  "rider_capacity": 2
+}
+```
+
+Evaluation actor response
+
+```json
+{
+  "riders": [{"id": "...", "token": "...", "capacity": 2}],
+  "restaurants": [{"id": "...", "token": "..."}],
+  "customers": [{"id": "...", "token": "..."}]
+}
+```
+
+Control evaluation actor generation with an environment flag and enable it on the evaluation deployment. Actor generation must never create administrators.
+
+Webhook body
+
+```json
+{
+  "id": "...",
+  "type": "payment.succeeded",
+  "data": {"order_id": "...", "amount": 100}
+}
+```
+
+The header is `X-Signature: t=<unix seconds>,v1=<hex signature>`. Compute HMAC-SHA256 over the exact timestamp text, an ASCII period and the original raw request body bytes. The evaluator supplies a required webhook secret. Store it exclusively in deployment environment variables. Keep it out of tracked files, docs, fixtures, logs and Git history.
+
+## Mandatory scope
+
+### M1. Authentication and authorization
+
+Use JWT authentication for customer, restaurant, rider and admin roles. Enforce role permissions and resource ownership, validate input, return consistent errors, hash passwords securely and implement evaluation actor generation.
+
+### M2. Order lifecycle
+
+Progress through `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`. Define explicit cancellation rules. Keep payment state separate and require successful payment before restaurant acceptance. Create orders transactionally and idempotently, validate a request fingerprint, handle concurrent duplicates safely and record auditable status history.
+
+### M3. Location management
+
+Ingest pings at a five-second cadence. Store latest points as PostgreSQL PostGIS geography with indexed radius queries and efficient upserts. Use server-authoritative freshness, mark a rider offline after 60 seconds without a valid ping and exclude stale riders directly in candidate selection.
+
+### M4. Dispatch
+
+Run selection asynchronously in an independently runnable worker backed by a durable PostgreSQL queue. Insert the dispatch job atomically with READY. Claim jobs using `FOR UPDATE SKIP LOCKED`. Choose the nearest eligible available rider within a radius, issue offers valid for 30 seconds, and try another eligible rider after expiry. Enforce capacity across transactions and one active assignment per order. Accept offers atomically using consistent lock ordering and database-authoritative expiration after locking. Define pending offer reservations. Use leases, retries, crash recovery and idempotent worker behavior. Avoid starvation and unnecessary busy polling.
+
+### M5. Live tracking
+
+Authenticate per-order SSE and validate customer ownership. Stream rider locations, order status and dynamic ETA. Send heartbeats and support reconnect and recovery. Use a transactional outbox for important durable events and Redis Pub/Sub for realtime fan-out. Recover through database snapshots or persisted events. Keep tokens out of URLs.
+
+### M6. Payments
+
+Use a mock provider, verify the exact raw body with HMAC-SHA256 and constant-time signature comparison, enforce timestamp freshness and reject malformed or forged signatures. Use unique provider event IDs for replay protection, verify the order and exact amount, and change payment state atomically. Use integer minor units or another explicit exact monetary policy. Currency arithmetic must exclude floating point.
+
+### M7. AI support
+
+Use a real tool-calling workflow. Verify order ownership before tool execution and ground answers in database facts. Classify delays for operations. Supply a deterministic fallback when the LLM is unavailable. Resist prompt injection, redact tool execution logs, and keep the provider integration replaceable. Never fabricate status or ETA.
+
+## Good-to-have scope
+
+- **G1. Integration tests** Exercise real database races, duplicate assignment prevention, capacity contention, expiration, concurrent idempotency, payment replay, worker recovery and authorization boundaries.
+- **G2. Simulator** Support a 200-order and 100-moving-rider scenario and a configurable evaluation scenario of 300 orders and 100 riders over 120 seconds. Use public APIs to simulate restaurant actions, signed mock payments, rider offer acceptance, moving coordinates, pickup and delivery. Use a reproducible seed, exercise reassignment and capacity turnover, and report measured results and invariant violations.
+
+## Bonus scope
+
+1. **Two-order batching** Enforce pickup and delivery precedence, calculate additional travel distance, apply a maximum detour, route within capacity and protect deliveries from delay.
+2. **Surge-aware assignment** Estimate demand and supply geographically, adapt radius and retry behavior, prioritize waiting orders and preserve nearest eligible rider expectations.
+3. **Distributed rate limiting** Use Redis, define limits by endpoint category, return `Retry-After`, accommodate evaluator bursts and document Redis outage policy.
+
+## Additional differentiation
+
+Dispatch decision timelines, order event history, assignment explanations, operational metrics including queue health and dispatch latency, a live operations frontend, customer tracking UI and interactive simulation controls with safeguards.
+
+## Compatibility questions
+
+- Confirm evaluator-defined schemas for order creation, status changes, location pings, offer acceptance and support questions, plus the corresponding response/status codes and extra required order fields.
+- Confirm ID types, exact money units/currency, webhook freshness and retry expectations, lifecycle role and cancellation rules, and idempotency response and conflict semantics.
+- Confirm authentication endpoint conventions, token transport for tracking, SSE event names, payloads and reconnect semantics, and exact AI tool names and argument/response schemas.
+- Confirm evaluation actor endpoint access policy, size limits and coordinates behavior. Preserve the request/response fields already specified.
+- Confirm deployment submission metadata, test login requirements and evaluator acceptance criteria for the bonuses. Track assumptions as proposed until confirmed.
