@@ -5,9 +5,9 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.pool import NullPool
 
 from alembic import context
-from app.actors.models import Base
 from app.core.config import Settings
 from app.db.engine import make_engine
+from app.payments.models import PaymentEvent
 
 
 def include_name(name: str | None, type_: NameFilterType, parents: NameFilterParentNames) -> bool:
@@ -17,7 +17,7 @@ def include_name(name: str | None, type_: NameFilterType, parents: NameFilterPar
 
 def run_migrations(connection: Connection) -> None:
     context.configure(
-        connection=connection, target_metadata=Base.metadata, include_name=include_name
+        connection=connection, target_metadata=PaymentEvent.metadata, include_name=include_name
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -33,7 +33,7 @@ async def run_online() -> None:
 
 
 if context.is_offline_mode():
-    context.configure(dialect_name="postgresql", target_metadata=Base.metadata)
+    context.configure(dialect_name="postgresql", target_metadata=PaymentEvent.metadata)
     with context.begin_transaction():
         context.run_migrations()
 else:
