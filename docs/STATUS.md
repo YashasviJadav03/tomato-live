@@ -1,30 +1,40 @@
 # Phase status
 
-## Phase 1 complete — December 21, 2026
+## Phase 2 complete — December 21, 2026
 
-- Actors and rider and restaurant profiles in PostgreSQL. Alembic revision `0002_identity` adds the identity schema and the restaurant pickup GiST index.
-- Argon2id password login, HS256 bearer authentication, PostgreSQL-authoritative actor identity, and role and ownership helpers.
-- Atomic evaluation actor generation behind `ENABLE_EVAL_ACTORS`, disabled by default. The enabled route issues token-only identities and never creates admins.
-- Repeatable local demo provisioning for all four roles and safe Swagger authentication documentation. Local credentials are in ignored files.
+- Customer checkout with transactional idempotency, itemized and total-only INR minor-unit requests, and role-scoped order reads and lifecycle changes.
+- Signed payment webhooks with exact amount checks, replay protection, and refund review for paid cancelled orders.
+- Alembic `0003_orders` adds orders, items, status history, idempotency, payment events, dispatch jobs, and the transactional outbox. READY atomically enqueues one job.
 
 ## Observed verification
 
 | Check | Result |
 | --- | --- |
-| uv lock, locked sync, installed package compatibility, Ruff lint and formatting, strict mypy, actionlint | Passed. |
-| Python tests against PostgreSQL 16.9, PostGIS 3.5.2, and Redis 7.4.12 | 70 passed, including 43 unit and 27 integration tests. Combined application statement coverage was 96%. |
-| Alembic | Existing development database upgraded from `0001_enable_postgis` to `0002_identity`. Fresh isolated database upgraded, downgraded one revision with PostGIS retained, and re-upgraded. Offline SQL rendered and `alembic check` found no drift. |
-| Docker and real HTTP | Compose configuration, build and startup passed. After the API container restarted and became healthy, both health endpoints, Swagger, enabled evaluation, and login plus bearer identity for all four local demo roles returned HTTP 200. The local stack remains running. |
-| Evaluation batch | One localhost HTTP request took 425.5 ms on Windows with PostgreSQL/PostGIS in Docker. HTTP 200 returned 100 riders with capacity 2, 10 restaurants, and 300 customers. All 410 IDs were distinct and every token authenticated. Geography and persisted rows were verified and the exercise's rows were removed from the isolated database. A separate controlled PostGIS insert failure verified rollback. |
+| Locked dependencies, compatibility, Ruff lint and format, strict mypy, actionlint | Passed. |
+| Tests with PostgreSQL, PostGIS, and Redis | 148 passed, including 107 unit and 41 integration tests. Combined application statement coverage was 86%. |
+| Alembic | Existing development DB upgraded from `0002_identity`. A fresh isolated DB upgraded, downgraded to Phase 1 with identities and PostGIS retained, and upgraded again. Offline SQL rendered and metadata drift checks passed. |
+| Docker | Compose config, image build, startup, liveness, readiness, and Swagger HTTP checks passed. The local API remains running. |
+| HTTP smoke | Actor generation 200, create 201, matching replay 201, unpaid acceptance 409, payment 200, payment replay 409, paid acceptance 200, READY 200, read 200. Order `b35205ff-e09f-4340-a991-b35de4027e7a` was READY and SUCCEEDED with exactly one PENDING job. |
 
-See [GitHub Actions](https://github.com/YashasviJadav03/tomato-live/actions) for hosted runs. Phase 0 foundation results are recorded in commit `af62d66`.
+### Coordinated PostgreSQL races
 
-## Pending and open
+The test harness held a database lock and verified that at least two independent request sessions were waiting in PostgreSQL before releasing it.
 
-M1 still needs role and ownership checks at the business endpoints. Evaluator actors have no rider location until the location phase. The unauthenticated evaluator route is intended for the evaluation environment. Distributed rate limiting, actor cleanup and public demo account distribution remain future work. No external API deployment is recorded.
+| Race | Observed result |
+| --- | --- |
+| 20 identical creates | Twenty HTTP 201 responses with one order, reservation, initial history row, and initial outbox event. |
+| 6 conflicting creates | One HTTP 201 and five HTTP 409 responses. |
+| 20 identical payments | One HTTP 200 and nineteen replay conflicts with one payment side effect. |
+| 8 distinct payments against one order | One HTTP 200 and seven already-paid conflicts. |
+| 2 orders with the same payment event ID | One HTTP 200 and one replay conflict. Exactly one order was paid. |
+| 8 READY requests | One HTTP 200 and seven transition conflicts. Exactly one job was inserted. |
+| Two-request payment and acceptance, cancellation and acceptance, and payment and cancellation races | Results matched the serial policy. No unpaid order entered ACCEPTED. The cancelled paid order was flagged for refund review. |
+| Forced write failures | Checkout released the key, payment resubmission succeeded, and failed enqueueing rolled back the READY state, job, history, and event. |
 
-See [compatibility questions](SPEC.md#compatibility-questions) for request schemas, money units, SSE details, and support tool names.
+See [GitHub Actions](https://github.com/YashasviJadav03/tomato-live/actions) for hosted runs. Phase 1's verification record is in commit `f849fb6`.
 
-## Next phase
+## Pending and next phase
 
-Implement transactional orders, request fingerprinting and idempotent creation. Add the signed payment webhook with provider replay protection and enforce restaurant acceptance only after successful payment.
+The queue holds pending jobs for the future worker. Rider access, pickup, and delivery require real assignments. Refund execution, event publication, SSE, and external deployment are pending. See the [contract questions](SPEC.md#compatibility-questions) for evaluator schema and money-unit uncertainties.
+
+Phase 3 can implement PostGIS rider location ingestion, freshness checks, and indexed candidate selection.

@@ -2,21 +2,21 @@
 
 ## System boundaries
 
-The FastAPI process implements health, identity, authentication, and optional evaluation actor generation. Its lifespan owns async connection resources and the password verifier. The diagrams label proposed flows and components explicitly.
+The FastAPI process implements health, identity, authentication, optional evaluation actor generation, transactional orders, and payment webhooks. Its lifespan owns async connection resources and the password verifier. The diagrams label proposed flows and components explicitly.
 
 ```mermaid
 flowchart LR
-    Client["Clients and evaluator"] --> API["FastAPI / health, auth, and evaluation"]
+    Client["Clients and evaluator"] --> API["FastAPI / identity, orders, and payment"]
     API -- "Identity and profile reads and writes" --> DB[("PostgreSQL 16 / PostGIS")]
     API --> Cache[("Redis")]
     Migration["Alembic one-shot migration"] --> DB
-    API -. "planned order writes, jobs, outbox" .-> DB
+    API -- "Orders, payments, jobs, outbox" --> DB
     Worker["Planned dispatch and outbox worker"] -. "claim, offer, retry, publish" .-> DB
     Worker -. "planned Pub/Sub fan-out" .-> Cache
     API -. "planned authenticated SSE and support" .-> Client
 ```
 
-The modular monolith keeps HTTP adaptation, domain rules and database transactions within one backend. Identity and evaluation are implemented modules. Orders and payments, rider location and dispatch, tracking, and support are planned modules. Routes validate and authorize. Application services own domain rules and transaction boundaries. The worker shares settings and transaction logic and runs as a separate process with its own lifecycle. HTTP handlers record READY and enqueue work within the same transaction.
+The modular monolith keeps HTTP adaptation, domain rules and database transactions within one backend. Identity, evaluation, orders, and payments are implemented modules. Rider location, dispatch processing, tracking, and support are planned modules. Routes validate and authorize. Application services own domain rules and transaction boundaries. The worker shares settings and transaction logic and runs as a separate process with its own lifecycle. HTTP handlers record READY and enqueue work within the same transaction.
 
 ## Implemented foundation
 
@@ -61,33 +61,61 @@ The API verifies HS256 JWT signatures, mandatory claims, issuer, audience, and t
 
 Evaluation generation issues local UUIDs and tokens and runs up to three bulk insert calls, one per table, in a single transaction. Restaurant points start at the requested center. Rider profiles provide capacity without supplying a rider location or freshness. The route is registered only when enabled at startup.
 
+## Implemented order transactions
+
+Orders reference the customer actor and the authoritative restaurant profile. Delivery points use WGS 84 geography with longitude first. Order items use an order-and-position primary key. Foreign keys restrict deletion of business and audit history. Amounts are bounded integers in INR minor units. The orders table requires successful payment for the accepted, ready, picked-up, and delivered states.
+
+```mermaid
+sequenceDiagram
+    participant A as Customer request A
+    participant B as Customer request B
+    participant DB as PostgreSQL
+    A->>DB: Insert reservation for customer and key
+    B->>DB: Insert same key with ON CONFLICT DO NOTHING
+    Note over B,DB: B waits for the first transaction
+    alt A creates successfully
+        A->>DB: Insert order, items, initial history and outbox event
+        A->>DB: Commit all records
+        DB-->>B: Conflict on committed reservation
+        B->>DB: Read fingerprint and original snapshot
+        Note over B,DB: Matching payload returns 201, different payload returns 409
+    else A rolls back
+        A->>DB: Release uncommitted reservation
+        DB-->>B: B can reserve the key and create
+    end
+```
+
+The deferred order foreign key allows reserving a UUID and a complete HTTP snapshot before inserting the order. PostgreSQL READ COMMITTED gives the retry a fresh statement snapshot after it waits on the unique key. Fingerprints include normalized item order, amounts, currency, restaurant, and coordinates. A redundant matching total and JSON key ordering do not change the fingerprint. [PostgreSQL transaction isolation](https://www.postgresql.org/docs/16/transaction-iso.html)
+
+Payments and status changes lock the order row first and then inspect current state. Payment uses a global provider event primary key and a unique successful payment per order. The verified body digest is audit data. The webhook verifies the original bytes with the standard Python HMAC implementation before parsing or opening a business transaction. [Python HMAC documentation](https://docs.python.org/3.12/library/hmac.html)
+
+The order version increases for each committed payment or lifecycle change. Status history records only lifecycle transitions so it can have version gaps. The outbox records both and uniquely keys order plus version. READY inserts the job in the same transaction as the new state, history, and outbox, so a failure cannot leave an undispatchable READY order. A single row per order can be leased, rescheduled, or reclaimed later. Partial indexes cover pending work and expiring leases.
+
 ## Planned data model
 
 | Records | Relationships and constraints |
 | --- | --- |
-| Order ownership | Orders reference customer and restaurant actors. Rider assignments reference rider actors. |
-| Orders, status history, idempotency | History belongs to order. Uniquely scope idempotency keys to caller and operation. Store request fingerprint and response identity. |
-| Payment and provider events | Record exact amount and separate payment state. Uniquely identify provider events. |
+| Assignment ownership | Rider assignments reference rider actors and orders. |
 | Rider latest location | One WGS 84 geography point and accepted server timestamp per rider. |
-| Dispatch jobs, offers, assignments | Jobs and offers belong to an order. Each offer references a rider. Partial unique constraints protect one active assignment and one pending offer per order. |
-| Outbox and tracking history | Durable event rows share the transaction with the domain change. Event identifiers support replay and deduplication. |
+| Offers and assignments | Each offer references an order and a rider. Partial unique constraints protect one active assignment and one pending offer per order. |
+| Tracking history | Future SSE gateway consumes the outbox and supports persisted event recovery. |
 
-## Planned order lifecycle
+## Order lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> PLACED
     PLACED --> ACCEPTED: payment succeeded and restaurant accepts
     ACCEPTED --> READY: restaurant marks ready and enqueues dispatch
-    READY --> PICKED_UP: assigned rider picks up
-    PICKED_UP --> DELIVERED: assigned rider delivers
-    PLACED --> CANCELLED: proposed early cancellation
-    ACCEPTED --> CANCELLED: proposed subject to policy
+    READY --> PICKED_UP: future assigned rider picks up
+    PICKED_UP --> DELIVERED: future assigned rider delivers
+    PLACED --> CANCELLED: owning customer or restaurant
+    ACCEPTED --> CANCELLED: owning restaurant with reason
     DELIVERED --> [*]
     CANCELLED --> [*]
 ```
 
-Payment has separate state. Cancellation permissions, refund behavior and any post-READY cancellation remain open. Every accepted transition should record an audited event.
+Payment remains separate from fulfillment. A paid cancellation or late payment on a cancelled order requires refund review and preserves the terminal lifecycle. See the [transition table](docs/SPEC.md#order-creation-lifecycle-and-payment).
 
 ## Planned dispatch transaction and recovery
 
@@ -97,11 +125,8 @@ Payment has separate state. Cancellation permissions, refund behavior and any po
 4. Compare database wall-clock time after locks are acquired. PostgreSQL transaction-start time would preserve a stale view of expiry while waiting on a lock. After 30 seconds, expire the offer and release its reservation atomically, then schedule a different eligible rider when available. Prefer refreshing candidates before retrying after the candidate set is exhausted.
 5. If a worker crashes after claiming a job, reclaim it after the lease expires. A generation check prevents an old worker from committing after reclamation. Couple offer creation and job rescheduling to one commit. Use bounded backoff, due-time indexes and age-based prioritization. Any wakeup signal is an optimization over periodic due-job polling.
 
-Deduplicate order creation with a unique key scoped by customer and operation. Compare a fingerprint of the validated request, return the stored result for a matching replay, and reject key reuse with different input. Perform the idempotency and order writes in one transaction so a rolled back creation leaves the key retryable.
+## Planned location and tracking
 
-## Planned payments, location and tracking
-
-- Verify the webhook against the original bytes and exact timestamp text with HMAC-SHA256 and constant-time comparison. Validate freshness before mutation. Store the provider event ID and check order and exact amount in the same transaction as the payment state change. Transition the paid state independently of fulfillment.
 - Store latest locations as `geography(Point,4326)` with a GiST index. Filter with `ST_DWithin` in meters and a server-time freshness predicate, then rank eligible candidates by distance. Keep latest-only upserts lightweight. Server time defines the 60-second offline threshold and ordering for accepted pings.
 - Authorize a bearer-token SSE client for each order. Subscribe and recover via event IDs or a database snapshot, deduplicating overlap. Heartbeats keep the stream observable. Durable status and assignment changes flow through the outbox. Redis Pub/Sub distributes live updates across processes and is ephemeral. On reconnect, reload the active assignment, latest location and durable changes from PostgreSQL.
 - Start with a bounded distance/speed ETA estimate computed from the latest valid point and fulfillment phase. Expose unavailable estimates explicitly and only add a routing provider when measured error warrants it.

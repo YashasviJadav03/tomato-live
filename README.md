@@ -1,6 +1,6 @@
 # Tomato Live
 
-Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 1 provides actor identities, password login, bearer authentication, authorization helpers, and evaluator actor generation. The [specification](docs/SPEC.md) records the external contract and remaining scope.
+Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 2 adds transactional checkout, payment webhooks, order lifecycle updates, and a durable dispatch queue foundation. The [specification](docs/SPEC.md) records the external contract and remaining scope.
 
 ## Stack
 
@@ -23,7 +23,7 @@ curl.exe -fsS http://127.0.0.1:8000/health/live
 curl.exe -fsS http://127.0.0.1:8000/health/ready
 ```
 
-Use `curl` in WSL2. The initializer uses `.env.example` when creating a local `.env` and fills in missing PostgreSQL and JWT secrets using the system random source. Existing values are preserved. Compose binds the API, database, and Redis ports to loopback. Change `API_PORT`, `POSTGRES_PORT`, or `REDIS_PORT` in `.env` to resolve host conflicts.
+Use `curl` in WSL2. The initializer uses `.env.example` when creating a local `.env` and fills in missing PostgreSQL, JWT, and payment webhook secrets using the system random source. Existing values are preserved. Compose binds the API, database, and Redis ports to loopback. Change `API_PORT`, `POSTGRES_PORT`, or `REDIS_PORT` in `.env` to resolve host conflicts.
 
 Open [interactive API docs](http://127.0.0.1:8000/docs). The `migrate` service normally shows `Exited (0)` after applying the current revision. Readiness returns HTTP 503 with sanitized dependency statuses during an outage. Route responses carry `X-Request-ID` for correlation. `docker compose down` stops services and retains the database volume.
 
@@ -38,7 +38,7 @@ uv run --locked --env-file ../.env alembic check
 uv run --locked --env-file ../.env uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
-Stop the Compose API with `docker compose stop api` first if running the host API on port 8000. Use a separate database for downgrade testing. Downgrading `0002_identity` drops identity tables, while rolling back the baseline preserves PostGIS. Provision a migration identity with PostGIS extension privileges when setting up deployment.
+Stop the Compose API with `docker compose stop api` first if running the host API on port 8000. Use a separate database for downgrade testing. Downgrading `0003_orders` drops order and payment data. Downgrading `0002_identity` drops identities. The baseline downgrade preserves PostGIS. Provision a migration identity with PostGIS extension privileges when setting up deployment.
 
 ## Authentication and local demo accounts
 
@@ -67,6 +67,19 @@ When enabled, `POST /api/eval/actors` accepts the [exact request and response co
 | `EVAL_MAX_RIDERS`, `EVAL_MAX_RESTAURANTS`, `EVAL_MAX_CUSTOMERS`, `EVAL_MAX_CAPACITY` | 1000 riders, 100 restaurants, 1000 customers, and 20 slots per rider. |
 | `POSTGRES_*`, `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Connection settings. The loopback-only Compose Redis uses local unauthenticated access. |
 | `CORS_ORIGINS`, `READINESS_TIMEOUT_SECONDS` | JSON array of explicit origins, such as `["http://localhost:5173"]`, and readiness budget per dependency, 2 seconds by default. |
+
+## Checkout and payment smoke test
+
+The [order and payment contract](docs/SPEC.md#order-creation-lifecycle-and-payment) documents both checkout bodies, the role policy, integer INR minor units, and webhook signing. Use Swagger with a customer bearer token to place or retrieve an order and the owning restaurant bearer token to accept a paid order and mark it ready.
+
+Run from `backend/` against the local Compose stack. Set `ENABLE_EVAL_ACTORS=true` in the ignored `.env` and recreate the API before running the smoke test.
+
+```sh
+uv run --locked python -m app.cli.local_env
+uv run --locked --env-file ../.env python -m app.cli.order_smoke
+```
+
+The smoke test creates a new order each time and verifies the persisted pending job. It prints statuses and the order ID. The initializer generates a separate `PAYMENT_WEBHOOK_SECRET` for local development. Recreate the API after adding or changing it. Configure the exact evaluator-provided secret in the evaluation environment. `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` defaults to 300 seconds in either direction.
 
 ## Checks
 
@@ -111,7 +124,8 @@ POSTGRES_DB=tomato_identity_test TOMATO_RUN_INTEGRATION=1 uv run --locked --env-
 
 - [x] Application foundation, health checks, repeatable infrastructure, and database migrations
 - [x] Identity, password authentication, bearer authorization helpers, and evaluation actors
-- [ ] Orders, transactional idempotency, payments, and rider location
+- [x] Orders, transactional idempotency, signed mock payments, and READY enqueueing
+- [ ] Rider location ingestion and spatial candidate selection
 - [ ] Dispatch, SSE and ETA, AI support, simulator, bonuses, and frontend
 
 **Deployment information** Pending deployment phase. The API above runs locally.

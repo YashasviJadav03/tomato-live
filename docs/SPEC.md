@@ -104,6 +104,46 @@ Webhook body
 
 The header is `X-Signature: t=<unix seconds>,v1=<hex signature>`. Compute HMAC-SHA256 over the exact timestamp text, an ASCII period and the original raw request body bytes. The evaluator supplies a required webhook secret. Store it exclusively in deployment environment variables. Keep it out of tracked files, docs, fixtures, logs and Git history.
 
+## Order creation, lifecycle, and payment
+
+These checkout forms are project conventions pending confirmation of the evaluator's full schema and units. Currency defaults to INR. All money uses integer minor units, with a positive order total of at most 1,000,000,000,000. Each item has a positive unit price and quantity from 1 to 1000. Itemized orders allow up to 100 items and calculate the total on the server. A supplied total must match the item sum.
+
+```json
+{
+  "restaurant_id": "13255e48-1565-4e9a-bc25-416711651375",
+  "items": [{"name": "Paneer Tikka", "quantity": 2, "unit_price": 15000}],
+  "delivery_location": {"lat": 23.0225, "lng": 72.5714}
+}
+```
+
+```json
+{
+  "restaurant_id": "13255e48-1565-4e9a-bc25-416711651375",
+  "total": 30000,
+  "delivery_location": {"lat": 23.0225, "lng": 72.5714}
+}
+```
+
+The minimal form assigns a mock checkout amount and stores no items. An authenticated customer supplies `Idempotency-Key` with 1–128 visible ASCII characters and no whitespace. A customer/key pair returns the original HTTP 201 snapshot after matching retries even if the order has advanced. Different normalized payloads return HTTP 409 with `IDEMPOTENCY_CONFLICT`. Different customers can share a key. Failed checkout transactions release the key.
+
+`GET /api/orders/{id}` returns the order, items, status and payment state, currency, restaurant, and lifecycle timestamps. The owning customer and restaurant can see delivery coordinates. Explicit operational admin reads omit delivery coordinates. Riders have no assigned-order access yet. Ownership mismatches for customers and restaurants return 404.
+
+`POST /api/orders/{id}/status` accepts `{"status":"ACCEPTED"}` or a cancellation with `{"status":"CANCELLED","reason":"Item unavailable"}`. Repeated or illegal transitions return HTTP 409 with `INVALID_ORDER_TRANSITION`. Cancellation rules are project policy.
+
+| Transition | Authorized actor and prerequisite |
+| --- | --- |
+| PLACED → ACCEPTED | Owning restaurant. Unpaid orders return 409 with `PAYMENT_REQUIRED`. |
+| ACCEPTED → READY | Owning restaurant. The paid transition commits with exactly one pending dispatch job. |
+| PLACED → CANCELLED | Owning customer or restaurant. |
+| ACCEPTED → CANCELLED | Owning restaurant with a nonempty reason. |
+| READY → PICKED_UP → DELIVERED | Reserved for the assigned rider. Both updates fail closed until assignments exist. |
+
+There is no admin transition override. DELIVERED and CANCELLED are terminal. READY, PICKED_UP, and DELIVERED cannot be cancelled.
+
+The payment webhook accepts a body of at most 16 KiB. To sign it, compute HMAC-SHA256 with `PAYMENT_WEBHOOK_SECRET` over the ASCII Unix timestamp, a literal period, and the unmodified body bytes. Hex-encode the digest and send `X-Signature: t=<timestamp>,v1=<hex>`. The default freshness window is ±300 seconds. Missing, malformed, ambiguous, forged, or stale signatures return 401 without consuming the event ID. Configure the exact provided evaluator secret on the evaluation deployment.
+
+A valid matching payment returns HTTP 200 and sets payment state to SUCCEEDED while preserving fulfillment state. Reusing a processed event ID returns 409 with `PAYMENT_EVENT_REPLAYED`, including reuse for another order. Another event for a paid order returns `ORDER_ALREADY_PAID`. Wrong amounts return `PAYMENT_AMOUNT_MISMATCH`. Verified late payments are recorded and flagged for refund review. Cancelling an already paid order sets the same flag. The lifecycle remains CANCELLED and refund processing is pending.
+
 ## Mandatory scope
 
 ### M1. Authentication and authorization

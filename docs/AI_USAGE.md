@@ -9,3 +9,7 @@ The project owner supplied the task brief, evaluator contract, implementation bo
 ## December 21, 2026 — Phase 1
 
 The project owner supplied the Phase 1 brief and authorized pushing each verified phase. OpenAI Codex implemented the identity migration and models, authentication and authorization, evaluation actor generation, local provisioning commands, tests, documentation, and CI changes. Codex performed the local migration, security regression, restart and full-batch HTTP checks recorded in [phase status](STATUS.md). No human review, human-run verification, or external API deployment was recorded.
+
+## December 21, 2026 — Phase 2
+
+The project owner supplied the Phase 2 brief and authorized publishing each verified phase. OpenAI Codex implemented order persistence and lifecycle policy, idempotency, webhook verification, durable enqueueing and events, the migration, the developer smoke test, and PostgreSQL race tests. Codex executed the verification reported in [phase status](STATUS.md). No human review, human-run verification, refund execution, or external API deployment was recorded.
