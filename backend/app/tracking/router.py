@@ -166,7 +166,7 @@ async def stream_updates(
                 return
             current = latest
             # Dephase periodic reads when many customers open streams together.
-            next_poll = loop.time() + settings.tracking_reconcile_seconds * uniform(0.8, 1.2)
+            next_poll = loop.time() + settings.tracking_reconcile_seconds * uniform(0.95, 1.1)
         if loop.time() >= next_heartbeat:
             yield b": heartbeat\n\n"
             next_heartbeat = loop.time() + settings.tracking_heartbeat_seconds

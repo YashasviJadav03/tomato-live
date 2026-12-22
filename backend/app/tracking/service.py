@@ -1,9 +1,10 @@
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
 from geoalchemy2 import Geometry
-from sqlalchemy import and_, cast, func, select
+from sqlalchemy import Select, and_, bindparam, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -53,13 +54,11 @@ def public_change(
     )
 
 
-async def read_update(
-    sessions: async_sessionmaker[AsyncSession],
-    settings: Settings,
-    order_id: UUID,
-    customer_id: UUID,
-    after: int | None,
-) -> TrackingUpdate | None:
+def snapshot_query() -> Select[
+    tuple[
+        Order, DeliveryAssignment, datetime, int, float, float, float, float, float, float, datetime
+    ]
+]:
     # Query coordinates only for the assigned rider while the order is in fulfillment.
     rider = aliased(Actor)
     assignment = DeliveryAssignment
@@ -74,48 +73,59 @@ async def read_update(
     point = cast(RiderLocation.position, Geometry("POINT", srid=4326))
     pickup = cast(RestaurantProfile.pickup_location, Geometry("POINT", srid=4326))
     destination = cast(Order.delivery_location, Geometry("POINT", srid=4326))
+    return (
+        select(
+            Order,
+            assignment,
+            RiderLocation.last_seen_at,
+            RiderLocation.revision,
+            func.ST_Y(point),
+            func.ST_X(point),
+            func.ST_Y(pickup),
+            func.ST_X(pickup),
+            func.ST_Y(destination),
+            func.ST_X(destination),
+            func.statement_timestamp(),
+        )
+        .select_from(Order)
+        .join(Actor, Actor.id == Order.customer_id)
+        .join(RestaurantProfile, RestaurantProfile.actor_id == Order.restaurant_id)
+        .outerjoin(assignment, assignment.id == latest)
+        .outerjoin(
+            rider,
+            and_(rider.id == assignment.rider_id, rider.is_active, rider.role == ActorRole.RIDER),
+        )
+        .outerjoin(
+            RiderLocation,
+            and_(
+                RiderLocation.rider_id == rider.id,
+                assignment.state.in_(ACTIVE_ASSIGNMENTS),
+                Order.status.in_((OrderStatus.READY, OrderStatus.PICKED_UP)),
+            ),
+        )
+        .where(
+            Order.id == bindparam("order_id"),
+            Actor.id == bindparam("customer_id"),
+            Actor.is_active,
+            Actor.role == ActorRole.CUSTOMER,
+        )
+    )
+
+
+SNAPSHOT_QUERY = snapshot_query()
+
+
+async def read_update(
+    sessions: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    order_id: UUID,
+    customer_id: UUID,
+    after: int | None,
+) -> TrackingUpdate | None:
     async with sessions() as session:
         row = (
             await session.execute(
-                select(
-                    Order,
-                    assignment,
-                    RiderLocation.last_seen_at,
-                    RiderLocation.revision,
-                    func.ST_Y(point),
-                    func.ST_X(point),
-                    func.ST_Y(pickup),
-                    func.ST_X(pickup),
-                    func.ST_Y(destination),
-                    func.ST_X(destination),
-                    func.statement_timestamp(),
-                )
-                .select_from(Order)
-                .join(Actor, Actor.id == Order.customer_id)
-                .join(RestaurantProfile, RestaurantProfile.actor_id == Order.restaurant_id)
-                .outerjoin(assignment, assignment.id == latest)
-                .outerjoin(
-                    rider,
-                    and_(
-                        rider.id == assignment.rider_id,
-                        rider.is_active,
-                        rider.role == ActorRole.RIDER,
-                    ),
-                )
-                .outerjoin(
-                    RiderLocation,
-                    and_(
-                        RiderLocation.rider_id == rider.id,
-                        assignment.state.in_(ACTIVE_ASSIGNMENTS),
-                        Order.status.in_((OrderStatus.READY, OrderStatus.PICKED_UP)),
-                    ),
-                )
-                .where(
-                    Order.id == order_id,
-                    Actor.id == customer_id,
-                    Actor.is_active,
-                    Actor.role == ActorRole.CUSTOMER,
-                )
+                SNAPSHOT_QUERY, {"order_id": order_id, "customer_id": customer_id}
             )
         ).one_or_none()
         if row is None:

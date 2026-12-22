@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     dispatch_radius_meters: float = Field(default=5000, gt=0, le=100_000)
     dispatch_retry_seconds: float = Field(default=2, ge=0.5, le=60)
     dispatch_offer_cooldown_seconds: float = Field(default=10, ge=1, le=120)
-    tracking_reconcile_seconds: float = Field(default=4, ge=0.25, le=30)
+    tracking_reconcile_seconds: float = Field(default=5, ge=0.25, le=30)
     tracking_heartbeat_seconds: float = Field(default=15, ge=0.25, le=60)
     tracking_send_timeout_seconds: float = Field(default=5, ge=0.25, le=30)
     tracking_max_streams: int = Field(default=256, ge=1, le=5000)
