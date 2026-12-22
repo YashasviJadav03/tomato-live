@@ -1,26 +1,35 @@
-"""Run the real timeout smoke or a 100-order dispatch workload on an isolated local stack."""
+"""Run dispatch and delivery checks against an isolated local Compose stack."""
 
 import argparse
 import asyncio
-import hmac
 import json
 import os
 from collections import Counter
-from collections.abc import Awaitable, Callable, Sequence
 from math import ceil
-from time import perf_counter, time
-from uuid import UUID, uuid4
+from time import perf_counter
+from uuid import UUID
 
-from httpx import AsyncClient, Response
+from httpx import AsyncClient, Limits, Response
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.actors.models import Actor
+from app.cli.dispatch_http import (
+    CENTER,
+    go_ready,
+    offered_to,
+    parallel,
+    ping,
+    prepare,
+    require,
+    send_acceptance,
+)
+from app.cli.fulfillment_exercise import delivery_smoke, fulfillment_load
 from app.core.config import Settings
 from app.db.engine import make_engine
 from app.dispatch.eligibility import valid_pending_offer
 from app.dispatch.models import DeliveryAssignment, OfferStatus, RiderOffer
-from app.evaluation.schemas import EvaluationResponse, IssuedActor
+from app.evaluation.schemas import EvaluationResponse
 from app.orders.models import (
     DispatchJob,
     Order,
@@ -30,106 +39,6 @@ from app.orders.models import (
     OrderStatusHistory,
 )
 from app.payments.models import PaymentEvent
-
-CENTER = {"lat": 23.0225, "lng": 72.5714}
-
-
-def require(response: Response, code: int, operation: str) -> Response:
-    if response.status_code != code:
-        raise RuntimeError(f"{operation} returned HTTP {response.status_code}, expected {code}")
-    return response
-
-
-def auth(actor: IssuedActor) -> dict[str, str]:
-    return {"Authorization": f"Bearer {actor.token}"}
-
-
-async def parallel[T, R](items: Sequence[T], send: Callable[[T], Awaitable[R]]) -> list[R]:
-    slots = asyncio.Semaphore(12)
-
-    async def limited(item: T) -> R:
-        async with slots:
-            return await send(item)
-
-    return await asyncio.gather(*(limited(item) for item in items))
-
-
-async def prepare(
-    client: AsyncClient,
-    customer: IssuedActor,
-    restaurant: IssuedActor,
-    secret: bytes,
-) -> UUID:
-    created = require(
-        await client.post(
-            "/api/orders",
-            headers={
-                **auth(customer),
-                "Idempotency-Key": uuid4().hex,
-            },
-            json={"restaurant_id": str(restaurant.id), "delivery_location": CENTER, "total": 100},
-        ),
-        201,
-        "Create order",
-    )
-    order_id = UUID(created.json()["id"])
-    raw = json.dumps(
-        {
-            "id": uuid4().hex,
-            "type": "payment.succeeded",
-            "data": {"order_id": str(order_id), "amount": 100},
-        }
-    ).encode()
-    stamp = str(int(time()))
-    digest = hmac.digest(secret, stamp.encode() + b"." + raw, "sha256").hex()
-    require(
-        await client.post(
-            "/api/payments/webhook",
-            content=raw,
-            headers={
-                "X-Signature": f"t={stamp},v1={digest}",
-            },
-        ),
-        200,
-        "Pay order",
-    )
-    require(
-        await client.post(
-            f"/api/orders/{order_id}/status", headers=auth(restaurant), json={"status": "ACCEPTED"}
-        ),
-        200,
-        "Accept order",
-    )
-    return order_id
-
-
-async def ping(client: AsyncClient, rider: IssuedActor, offset: float) -> None:
-    require(
-        await client.post(
-            f"/api/riders/{rider.id}/location",
-            headers=auth(rider),
-            json={**CENTER, "lng": CENTER["lng"] + offset},
-        ),
-        200,
-        "Ping",
-    )
-
-
-async def go_ready(client: AsyncClient, restaurant: IssuedActor, order: UUID) -> None:
-    require(
-        await client.post(
-            f"/api/orders/{order}/status", headers=auth(restaurant), json={"status": "READY"}
-        ),
-        200,
-        "Mark READY",
-    )
-
-
-async def offered_to(client: AsyncClient, rider: IssuedActor, order: UUID) -> bool:
-    response = require(
-        await client.get(f"/api/riders/{rider.id}/offers", headers=auth(rider)), 200, "List offers"
-    )
-    return any(item["order_id"] == str(order) for item in response.json()["offers"])
 
 
 async def smoke(
@@ -178,6 +87,11 @@ async def smoke(
         assert (old.rider_id, new.rider_id) == (actors.riders[0].id, actors.riders[1].id)
         assert (old.expires_at - old.created_at).total_seconds() == 30
         assert new.created_at >= old.expires_at
+        late = require(await send_acceptance(client, actors.riders[0], old.id), 409, "Late accept")
+        assert late.json()["error"]["code"] == "OFFER_EXPIRED"
+        assert not await session.scalar(
+            select(DeliveryAssignment.id).where(DeliveryAssignment.order_id == order)
+        )
         print(
             json.dumps(
                 {
@@ -192,6 +106,7 @@ async def smoke(
                         (new.created_at - old.expires_at).total_seconds() * 1000, 2
                     ),
                     "valid_pending_offers": 1,
+                    "late_acceptance": "409 OFFER_EXPIRED",
                 }
             )
         )
@@ -317,17 +232,31 @@ async def main(mode: str) -> None:
     engine = make_engine(settings)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     actor_ids: set[UUID] = set()
+    rider_count, order_count = {
+        "smoke": (3, 1),
+        "benchmark": (100, 100),
+        "delivery-smoke": (1, 3),
+        "fulfillment-load": (100, 300),
+    }[mode]
+    server_errors = 0
+
+    async def count_server_errors(response: Response) -> None:
+        nonlocal server_errors
+        server_errors += int(response.is_server_error)
+
     try:
         async with AsyncClient(
             base_url=f"http://127.0.0.1:{int(os.getenv('API_PORT', '18004'))}",
             timeout=30,
             trust_env=False,
+            limits=Limits(max_connections=12, max_keepalive_connections=12),
+            event_hooks={"response": [count_server_errors]},
         ) as client:
             response = require(
                 await client.post(
                     "/api/eval/actors",
                     json={
-                        "riders": 3 if mode == "smoke" else 100,
+                        "riders": rider_count,
                         "restaurants": 1,
                         "customers": 1,
                         "near": CENTER,
@@ -350,11 +279,18 @@ async def main(mode: str) -> None:
                     secret.get_secret_value().encode(),
                 )
 
-            orders = await parallel(list(range(1 if mode == "smoke" else 100)), create)
+            started = perf_counter()
+            orders = await parallel(list(range(order_count)), create)
             if mode == "smoke":
                 await smoke(client, sessions, actors, orders[0])
-            else:
+            elif mode == "benchmark":
                 await benchmark(client, sessions, actors, orders)
+            elif mode == "delivery-smoke":
+                await delivery_smoke(client, sessions, actors, orders)
+            else:
+                await fulfillment_load(client, sessions, actors, orders, started)
+            print(json.dumps({"unexpected_http_server_errors": server_errors}))
+            assert server_errors == 0
     finally:
         try:
             if actor_ids:
@@ -386,5 +322,7 @@ async def main(mode: str) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["smoke", "benchmark"])
+    parser.add_argument(
+        "mode", choices=["smoke", "benchmark", "delivery-smoke", "fulfillment-load"]
+    )
     asyncio.run(main(parser.parse_args().mode))

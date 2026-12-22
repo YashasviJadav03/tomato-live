@@ -1,0 +1,136 @@
+"""Shared HTTP operations for local dispatch exercises."""
+
+import asyncio
+import hmac
+import json
+from collections.abc import Awaitable, Callable, Sequence
+from time import time
+from uuid import UUID, uuid4
+
+from httpx import AsyncClient, Response
+
+from app.dispatch.router import OffersResponse, OfferSummary
+from app.evaluation.schemas import IssuedActor
+from app.orders.policy import OrderStatus
+
+CENTER = {"lat": 23.0225, "lng": 72.5714}
+
+
+def require(response: Response, code: int, operation: str) -> Response:
+    if response.status_code != code:
+        raise RuntimeError(f"{operation} returned HTTP {response.status_code}, expected {code}")
+    return response
+
+
+def auth(actor: IssuedActor) -> dict[str, str]:
+    return {"Authorization": f"Bearer {actor.token}"}
+
+
+async def parallel[T, R](items: Sequence[T], send: Callable[[T], Awaitable[R]]) -> list[R]:
+    slots = asyncio.Semaphore(12)
+
+    async def limited(item: T) -> R:
+        async with slots:
+            return await send(item)
+
+    async with asyncio.TaskGroup() as group:
+        tasks = [group.create_task(limited(item)) for item in items]
+    return [task.result() for task in tasks]
+
+
+async def prepare(
+    client: AsyncClient,
+    customer: IssuedActor,
+    restaurant: IssuedActor,
+    secret: bytes,
+) -> UUID:
+    created = require(
+        await client.post(
+            "/api/orders",
+            headers={
+                **auth(customer),
+                "Idempotency-Key": uuid4().hex,
+            },
+            json={"restaurant_id": str(restaurant.id), "delivery_location": CENTER, "total": 100},
+        ),
+        201,
+        "Create order",
+    )
+    order_id = UUID(created.json()["id"])
+    raw = json.dumps(
+        {
+            "id": uuid4().hex,
+            "type": "payment.succeeded",
+            "data": {"order_id": str(order_id), "amount": 100},
+        }
+    ).encode()
+    stamp = str(int(time()))
+    digest = hmac.digest(secret, stamp.encode() + b"." + raw, "sha256").hex()
+    require(
+        await client.post(
+            "/api/payments/webhook",
+            content=raw,
+            headers={
+                "X-Signature": f"t={stamp},v1={digest}",
+            },
+        ),
+        200,
+        "Pay order",
+    )
+    require(
+        await client.post(
+            f"/api/orders/{order_id}/status", headers=auth(restaurant), json={"status": "ACCEPTED"}
+        ),
+        200,
+        "Accept order",
+    )
+    return order_id
+
+
+async def ping(client: AsyncClient, rider: IssuedActor, offset: float) -> None:
+    require(
+        await client.post(
+            f"/api/riders/{rider.id}/location",
+            headers=auth(rider),
+            json={**CENTER, "lng": CENTER["lng"] + offset},
+        ),
+        200,
+        "Ping",
+    )
+
+
+async def go_ready(client: AsyncClient, restaurant: IssuedActor, order: UUID) -> None:
+    require(
+        await client.post(
+            f"/api/orders/{order}/status", headers=auth(restaurant), json={"status": "READY"}
+        ),
+        200,
+        "Mark READY",
+    )
+
+
+async def list_offers(client: AsyncClient, rider: IssuedActor) -> list[OfferSummary]:
+    response = require(
+        await client.get(f"/api/riders/{rider.id}/offers", headers=auth(rider)), 200, "List offers"
+    )
+    return OffersResponse.model_validate(response.json()).offers
+
+
+async def offered_to(client: AsyncClient, rider: IssuedActor, order: UUID) -> bool:
+    return any(item.order_id == order for item in await list_offers(client, rider))
+
+
+async def send_acceptance(client: AsyncClient, rider: IssuedActor, offer: UUID) -> Response:
+    return await client.post(f"/api/riders/{rider.id}/offers/{offer}/accept", headers=auth(rider))
+
+
+async def set_rider_status(
+    client: AsyncClient, rider: IssuedActor, order: UUID, status: OrderStatus
+) -> None:
+    require(
+        await client.post(
+            f"/api/orders/{order}/status", headers=auth(rider), json={"status": status}
+        ),
+        200,
+        f"Mark {status}",
+    )
