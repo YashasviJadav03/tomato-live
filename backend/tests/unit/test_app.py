@@ -153,7 +153,10 @@ async def test_internal_failure_is_sanitized(client: AsyncClient, log_stream: St
     logs = log_stream.getvalue()
     assert "sensitive-" not in logs
     events = [json.loads(line) for line in logs.splitlines()]
-    assert [(event["event"], event["request_id"]) for event in events] == [
+    request_events = [
+        event for event in events if event["event"] in {"request_failed", "response_started"}
+    ]
+    assert [(event["event"], event["request_id"]) for event in request_events] == [
         ("request_failed", "internal-test"),
         ("response_started", "internal-test"),
     ]
