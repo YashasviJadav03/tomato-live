@@ -81,3 +81,46 @@ The separate workload used 100 paid READY orders, 100 fresh riders with capacity
 PostgreSQL reported `max_connections=100`. The API keeps the existing SQLAlchemy queue-pool defaults of five pooled connections and up to ten overflow connections per process. Authenticated requests use one short actor lookup session followed by a business session. Each worker has four default connection slots and zero overflow, and the workload observed eight open worker connections. One API with two workers has a 23-connection ceiling before migrations, developer commands, and database reserves.
 
 The Phase 3 100-rider burst issued more simultaneous requests than the API pool has slots. Connection checkout, network scheduling, database service time and writes can all contribute to its tail latency. The Phase 3 run did not instrument checkout wait durations, so it cannot attribute that latency to the pool alone. Phase 4A keeps the API pool unchanged, bounds worker concurrency and candidate retries, and records candidate-search and READY-to-offer durations to support later measurement.
+
+## Phase 4B fulfillment
+
+### Reproduce
+
+Use the isolated database, API port and two worker commands in the [Phase 4A setup](#reproduce-with-isolated-compose-services). With `POSTGRES_DB=tomato_dispatch_bench` and `API_PORT=18004` set as shown there, run from `backend/`.
+
+```sh
+uv run --locked --env-file ../.env python -m app.cli.dispatch_exercise smoke
+uv run --locked --env-file ../.env python -m app.cli.dispatch_exercise delivery-smoke
+uv run --locked --env-file ../.env python -m app.cli.dispatch_exercise fulfillment-load
+```
+
+The first command waits through a genuine timeout, checks reassignment to a different rider, and sends late acceptance from the original rider. The second checks that two assignments fill a capacity-two rider, a third order is retried while the rider is at capacity, and delivery enables its next offer. The last command concurrently prepares 300 paid orders through HTTP and reports locations for 100 riders while both workers run. It polls offers, accepts them and completes pickup and delivery through HTTP. Cleanup removes only the records owned by each exercise.
+
+The workload timer starts with order creation and ends after all HTTP delivery operations and the background observation loops finish. The READY and release latencies compare persisted timestamps. Release latency compares a completed delivery with the rider's next observed offer, when one exists. Acceptance latency measures the successful HTTP request round trip. The sampler repeatedly reads capacity and duplicate/overlapping claims in a single statement snapshot, including a final check. The race suite complements sampling by controlling specific lock interleavings.
+
+### Observed results
+
+December 22, 2026 on Docker Desktop with PostgreSQL 16.9, PostGIS 3.5.2 and two default worker processes.
+
+| Isolated smoke measure | Observed |
+| --- | ---: |
+| Deadline and late acceptance | 30.000 s, HTTP 409 `OFFER_EXPIRED` |
+| Expiry to replacement offer | 186.20 ms |
+| Delivery smoke order A, READY to first offer | 227.33 ms |
+| Order A, first offer to acceptance | 214.56 ms |
+| Order A, acceptance to pickup | 929.43 ms |
+| Order A, pickup to delivery | 71.15 ms |
+| Order A release to order C offer | 1,722.55 ms |
+| Delivered orders, jobs DONE, occupied slots after smoke | 3, 3, 0 |
+
+The 100-rider, 300-order run completed all 300 assignments and deliveries in **48.64 s** with five location refresh rounds. Across 116 database observations it saw zero duplicate assignments, simultaneous claims for one order, or capacity violations. There were zero expired offers, queued orders at completion, HTTP server errors or worker failure logs. The SQL connection sample observed eight worker connections.
+
+| Latency in milliseconds | Samples | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| READY to first offer | 300 | 1,955.19 | 9,178.91 | 10,265.58 |
+| Successful acceptance HTTP | 300 | 248.93 | 826.95 | 1,579.63 |
+| Delivery to next offer for the same rider | 100 | 106.61 | 2,963.77 | 3,230.12 |
+
+Both workers logged 300 offers and 82 no-candidate outcomes in total. The four slowest first offers took 10.27–10.39 seconds end to end. Their recorded candidate search times were 10.85–68.90 ms and their contention retry counts were 0–3. Existing queue scheduling, polling and capacity turnover therefore matter when reading the burst tail. Production dispatch latency remains to be measured on the evaluation deployment.
+
+A separate diagnostic run sampled PostgreSQL 184 times during the same 100-rider, 300-order scenario. Peaks were 12 API connections, one API lock waiter, four worker lock waiters, 33 due jobs, eight leased jobs and 34 future retries without a pending offer. An `EXPLAIN ANALYZE` of the capacity-aware candidate query used the rider-location GiST index and took 25.64 ms. Individual pool checkout durations were outside this measurement. The samples show queue backlog and lock contention during the burst under the existing 15-connection API ceiling. No retry or pool settings were changed.

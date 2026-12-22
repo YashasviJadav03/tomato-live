@@ -2,21 +2,21 @@
 
 ## System boundaries
 
-The FastAPI process implements health, identity, authentication, optional evaluation actor generation, transactional orders, and payment webhooks. Its lifespan owns async connection resources and the password verifier. The diagrams label proposed flows and components explicitly.
+The FastAPI process serves health, identity, evaluation actors, orders, payment webhooks, rider locations, offer acceptance, and fulfillment. Its lifespan owns async connection resources and the password verifier.
 
 ```mermaid
 flowchart LR
-    Client["Clients and evaluator"] --> API["FastAPI / identity, orders, and payment"]
+    Client["Clients and evaluator"] --> API["FastAPI"]
     API -- "Identity and profile reads and writes" --> DB[("PostgreSQL 16 / PostGIS")]
     API --> Cache[("Redis")]
     Migration["Alembic one-shot migration"] --> DB
-    API -- "Orders, payments, jobs, outbox" --> DB
+    API -- "Orders, rider locations, acceptance, fulfillment, outbox" --> DB
     Worker["Dispatch worker"] -- "claim, offer, retry" --> DB
     Worker -. "planned Pub/Sub fan-out" .-> Cache
     API -. "planned authenticated SSE and support" .-> Client
 ```
 
-The modular monolith keeps HTTP adaptation, domain rules and database transactions within one backend. Identity, evaluation, orders, and payments are implemented modules. Rider location, indexed candidate selection and concurrent dispatch offers are implemented. Offer acceptance, tracking and support are planned modules. Routes validate and authorize. Application services own domain rules and transaction boundaries. The worker shares settings and transaction logic and runs as a separate process with its own lifecycle. HTTP handlers record READY and enqueue work within the same transaction.
+The modular monolith keeps HTTP adaptation, domain rules and database transactions within one backend. Rider location, indexed candidate selection, concurrent offers, acceptance and fulfillment are operational locally. Tracking and support are planned. Routes validate and authorize. Application services own domain rules and transaction boundaries. The worker shares settings and transaction logic and runs as a separate process with its own lifecycle. HTTP handlers record READY and enqueue work within the same transaction.
 
 ## Implemented foundation
 
@@ -89,15 +89,16 @@ The deferred order foreign key allows reserving a UUID and a complete HTTP snaps
 
 Payments and status changes lock the order row first and then inspect current state. Payment uses a global provider event primary key and a unique successful payment per order. The verified body digest is audit data. The webhook verifies the original bytes with the standard Python HMAC implementation before parsing or opening a business transaction. [Python HMAC documentation](https://docs.python.org/3.12/library/hmac.html)
 
-The order version increases for each committed payment or lifecycle change. Status history records only lifecycle transitions so it can have version gaps. The outbox records both and uniquely keys order plus version. READY inserts the job in the same transaction as the new state, history, and outbox, so a failure cannot leave an undispatchable READY order. A single row per order can be leased, rescheduled, or reclaimed later. Partial indexes cover pending work and expiring leases.
+The order version increases for each committed payment, lifecycle change, or recorded dispatch decision. Status history records lifecycle transitions and can have version gaps. The outbox uniquely keys order plus version. READY inserts the job in the same transaction as the new state, history, and outbox, so a failure cannot leave an undispatchable READY order. A single row per order can be leased, rescheduled, or reclaimed later. Partial indexes cover pending work and expiring leases.
 
-## Planned data model
+## Delivery data model
 
 | Records | Relationships and constraints |
 | --- | --- |
-| Assignment ownership | Rider assignments reference rider actors and orders. |
-| Offer acceptance | The acceptance transaction will convert a current offer reservation to an assignment. |
-| Tracking history | Future SSE gateway consumes the outbox and supports persisted event recovery. |
+| Rider offer | Each offer references one order and one rider profile. One stored PENDING offer per order holds a slot until its deadline. |
+| Delivery assignment | Composite offer identity ties the assignment to the accepted offer, order, and rider. Partial uniqueness allows one active assignment per order. The order/rider index supports assignment-backed reads and history. |
+| Dispatch job | One durable row per order. Acceptance commits it as DONE and clears its worker claim. |
+| Tracking history | Future SSE uses the existing versioned outbox and current assignment and location rows for recovery. |
 
 ## Order lifecycle
 
@@ -106,8 +107,8 @@ stateDiagram-v2
     [*] --> PLACED
     PLACED --> ACCEPTED: payment succeeded and restaurant accepts
     ACCEPTED --> READY: restaurant marks ready and enqueues dispatch
-    READY --> PICKED_UP: future assigned rider picks up
-    PICKED_UP --> DELIVERED: future assigned rider delivers
+    READY --> PICKED_UP: assigned rider picks up
+    PICKED_UP --> DELIVERED: assigned rider delivers
     PLACED --> CANCELLED: owning customer or restaurant
     ACCEPTED --> CANCELLED: owning restaurant with reason
     DELIVERED --> [*]
@@ -118,7 +119,7 @@ Payment remains separate from fulfillment. A paid cancellation or late payment o
 
 ## Dispatch transactions
 
-The mutation hierarchy is **order → dispatch job → one rider profile → offer → assignment**. Claiming is a separate job-only transaction that commits before processing. Order mutations and future acceptance share the order lock. The rider lock uses NO KEY UPDATE, which serializes other capacity writers while allowing key-share FK checks from location ingestion. A failed candidate recheck releases its lock at the end of that transaction before trying another rider.
+The mutation hierarchy is **order → dispatch job → one rider profile → offer → assignment**. Claiming is a separate job-only transaction that commits before processing. Order mutations and acceptance share the order lock. The rider lock uses NO KEY UPDATE, which serializes other capacity writers while allowing key-share FK checks from location ingestion. A failed candidate recheck releases its lock at the end of that transaction before trying another rider.
 
 ```mermaid
 sequenceDiagram
@@ -141,7 +142,8 @@ stateDiagram-v2
     PENDING --> LEASED: Due claim with a unique token
     LEASED --> LEASED: Expired lease reclaimed with a different token
     LEASED --> PENDING: Offer deadline or retry time
-    LEASED --> DONE: Order no longer needs an offer
+    LEASED --> DONE: Order no longer needs offers or rider accepts and clears the claim
+    PENDING --> DONE: Rider accepts before the deadline
 ```
 
 A claim's unique token fences reacquisition even by the same process. The worker checks database wall-clock time after locks and again in the final job update after flushing business writes. If the update cannot match the current unexpired claim, all business writes roll back. A crash before processing or during a transaction leaves a lease that another worker can reclaim. Database failures emit a sanitized exception type and schedule a retry with capped backoff. A failed retry update leaves the lease recoverable. The worker does not enter FAILED automatically. Operators can review repeated failure logs and `last_failure_code` before making a job due again.
@@ -160,12 +162,40 @@ Offer expiry and the job's immediate reschedule commit together. The next claim 
 
 The worker uses its own pool with four default connections and no overflow. Batch size is capped by live worker concurrency, so claimed jobs begin without waiting in a local backlog. The worker has bounded connection, lock and statement waits. The API pool and authentication path are unchanged.
 
+### Acceptance and fulfillment
+
+```mermaid
+sequenceDiagram
+    participant Rider
+    participant API
+    participant DB as PostgreSQL
+    Rider->>API: POST accept with rider bearer token
+    API->>DB: Look up owned offer identity, then lock order
+    API->>DB: Lock dispatch job, rider profile and offer
+    API->>DB: Check any assignment and recheck rider, capacity and deadline
+    API->>DB: Convert reservation to ACTIVE assignment and append event
+    API->>DB: Mark job DONE and clear claim
+    API->>DB: Commit
+    API-->>Rider: 200 with assignment identity
+```
+
+Acceptance checks the deadline with `clock_timestamp()` immediately before deciding, after lock waits. The capacity query excludes the accepting offer and includes every other valid reservation plus ACTIVE and PICKED_UP assignments. The actor eligibility read takes a shared account row lock after the dispatch locks, stabilizing role and activity through commit. Fresh riders keep a live reservation when they move outside its original search radius. A live offer revoked for ineligibility releases its hold and makes the same job due again in the transaction returning the conflict. The worker owns cleanup for a timed-out offer.
+
+The assignment, acceptance event, and DONE job commit together. In-flight worker claims fail the state and lease check after acceptance. Retries read the original assignment and current order status under lock without advancing the version. A pickup or delivery request locks order, rider profile and assignment. Both update order and assignment with one database timestamp, a single history row and a versioned outbox event. Pickup retains the slot. Delivery releases it on commit. A scheduled retry claims queued work when due under the existing backoff policy.
+
+```mermaid
+stateDiagram-v2
+    [*] --> ACTIVE: accept reserved offer while order remains READY
+    ACTIVE --> PICKED_UP: assigned rider collects paid order
+    PICKED_UP --> DELIVERED: assigned rider completes delivery
+    DELIVERED --> [*]
+```
 
 ### Invariant checks
 
 - A partial unique index permits one stored PENDING offer per order. Separate constraints permit one live assignment per order and one assignment per accepted offer, whose IDs must match the offer's order and rider.
-- The order lock serializes reservation creation with assignment checks. Phase 4B will convert the offer to an assignment under that same lock. The rider profile lock serializes capacity-changing actions across orders. Valid reservations plus active assignments must fit the profile capacity.
-- Only fresh, active riders within range and READY, paid, unassigned orders can receive offers. A pending row past expiry is invisible to GET and consumes no capacity. The assignment boundary must reuse the strict expiry check.
+- The order lock serializes reservation creation and acceptance. The rider profile lock serializes capacity-changing actions across orders. Valid reservations plus active assignments must fit the profile capacity.
+- Only fresh, active riders within range and READY, paid, unassigned orders qualify for new offers. A pending row past expiry is invisible to GET and consumes no capacity. Acceptance uses the same strict deadline and rechecks eligibility before converting a reservation.
 - The fenced transaction commits offer, outbox and queue changes together. A stale claim or a failed write leaves no orphan. Expired claims can be recovered, and an empty candidate set keeps the order queued. The READY API retains its original enqueue-only behavior.
 
 ## Current rider location
@@ -182,12 +212,13 @@ The write path performs the normal JWT actor lookup and one location UPSERT with
 
 `rider_locations` stores one WGS 84 geography point per rider profile as longitude followed by latitude. It has one GiST index and no freshness index, since every accepted ping updates freshness. MVCC retains obsolete tuple versions and spatial updates also touch the GiST index. Sustained traffic warrants monitoring dead tuples, table and index growth, and vacuum cadence. The logical row count grows with riders, not pings.
 
-The internal query uses indexed `ST_DWithin`, exact spheroidal meter distance, UUID tie breaking, and statement-time freshness. It reads profile capacity after bounding the result. Future availability, capacity and reservation predicates must be applied before LIMIT through the query builder. Dispatch must lock and revalidate a candidate before allocating capacity. [PostGIS ST_DWithin](https://postgis.net/docs/ST_DWithin.html)
+The internal query uses indexed `ST_DWithin`, exact spheroidal meter distance, UUID tie breaking, and statement-time freshness. Dispatch applies capacity and reservation predicates before LIMIT, then rechecks eligibility under the rider lock. [PostGIS ST_DWithin](https://postgis.net/docs/ST_DWithin.html)
 
 See [the measured plans and workload](docs/PERFORMANCE.md). Future Redis publishing can consume accepted committed results for realtime tracking. The location request currently writes only PostgreSQL and does not generate durable outbox records for pings.
 
 ## Planned tracking
 
+The next phase can join `DeliveryAssignment.order_id` and `rider_id` in ACTIVE or PICKED_UP state with `RiderLocation.position`, `last_seen_at`, and `revision`. `OrderEvent` provides `order_id`, `version`, `occurred_at`, `event_type`, and `payload`. The `dispatch.offer_accepted` payload identifies the offer, assignment and rider and includes `assignment_state`. The `order.status_changed` event adds assignment ID, state and rider ID for pickup and delivery alongside `status` and `previous_status`. Persisted events contain no location coordinates or bearer tokens. Snapshots can join the pickup and delivery locations under tracking authorization.
 
 - Authorize a bearer-token SSE client for each order. Subscribe and recover via event IDs or a database snapshot, deduplicating overlap. Heartbeats keep the stream observable. Durable status and assignment changes flow through the outbox. Redis Pub/Sub distributes live updates across processes and is ephemeral. On reconnect, reload the active assignment, latest location and durable changes from PostgreSQL.
 - Start with a bounded distance/speed ETA estimate computed from the latest valid point and fulfillment phase. Expose unavailable estimates explicitly and only add a routing provider when measured error warrants it.

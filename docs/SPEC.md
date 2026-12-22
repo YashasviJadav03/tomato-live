@@ -90,7 +90,7 @@ Evaluation actor response
 
 `ENABLE_EVAL_ACTORS` defaults to false. A disabled deployment returns HTTP 404 and omits the route from OpenAPI. Enable it on the evaluation deployment. The enabled route requires no login, bearer token, or additional header. Categories accept nonnegative integer counts and return empty arrays when the count is zero. The coordinates must be finite with latitude in [−90, 90] and longitude in [−180, 180]. Capacity must be positive. Count defaults cap a request at 1000 riders, 100 restaurants, and 1000 customers with up to 20 slots per rider. Environment settings can adjust those caps.
 
-Actors are generated in one transaction with new UUIDs and time-limited JWTs. Evaluation actors are token-only and can never have the admin role. Restaurant pickup points start at the supplied center. Rider locations are unset until the rider sends a valid ping in the location phase.
+Actors are generated in one transaction with new UUIDs and time-limited JWTs. Evaluation actors are token-only and can never have the admin role. Restaurant pickup points start at the supplied center. Rider locations are unset until the rider sends a valid ping.
 
 Webhook body
 
@@ -126,7 +126,7 @@ These checkout forms are project conventions pending confirmation of the evaluat
 
 The minimal form assigns a mock checkout amount and stores no items. An authenticated customer supplies `Idempotency-Key` with 1–128 visible ASCII characters and no whitespace. A customer/key pair returns the original HTTP 201 snapshot after matching retries even if the order has advanced. Different normalized payloads return HTTP 409 with `IDEMPOTENCY_CONFLICT`. Different customers can share a key. Failed checkout transactions release the key.
 
-`GET /api/orders/{id}` returns the order, items, status and payment state, currency, restaurant, and lifecycle timestamps. The owning customer and restaurant can see delivery coordinates. Explicit operational admin reads omit delivery coordinates. Riders have no assigned-order access yet. Ownership mismatches for customers and restaurants return 404.
+`GET /api/orders/{id}` returns the order, items, status and payment state, currency, restaurant, and lifecycle timestamps. The owning customer and restaurant can see delivery coordinates. Explicit operational admin reads omit delivery coordinates. Assigned riders can see their own order according to the [assignment access policy](#rider-acceptance-and-fulfillment). Ownership mismatches return 404.
 
 `POST /api/orders/{id}/status` accepts `{"status":"ACCEPTED"}` or a cancellation with `{"status":"CANCELLED","reason":"Item unavailable"}`. Repeated or illegal transitions return HTTP 409 with `INVALID_ORDER_TRANSITION`. Cancellation rules are project policy.
 
@@ -136,7 +136,8 @@ The minimal form assigns a mock checkout amount and stores no items. An authenti
 | ACCEPTED → READY | Owning restaurant. The paid transition commits with exactly one pending dispatch job. |
 | PLACED → CANCELLED | Owning customer or restaurant. |
 | ACCEPTED → CANCELLED | Owning restaurant with a nonempty reason. |
-| READY → PICKED_UP → DELIVERED | Reserved for the assigned rider. Both updates fail closed until assignments exist. |
+| READY → PICKED_UP | Active rider assigned to the paid order. The assignment must be ACTIVE and continues to occupy its slot. |
+| PICKED_UP → DELIVERED | Same assigned rider. The assignment must be PICKED_UP. Committing both states releases its slot. |
 
 There is no admin transition override. DELIVERED and CANCELLED are terminal. READY, PICKED_UP, and DELIVERED cannot be cancelled.
 
@@ -166,9 +167,38 @@ Candidates require `last_seen_at > statement_timestamp() - interval '60 seconds'
 
 The array is empty when there are no pending offers valid at PostgreSQL statement time. Entries sort by creation time and offer UUID. Missing or invalid authentication returns 401, other roles return 403, and another rider's path returns 404.
 
-Offers reserve one slot for exactly 30 seconds. At expiry they stop counting toward capacity and vanish from reads even if their stored state is still PENDING. The worker explicitly resolves an expired row before issuing a replacement. It prefers never-tried eligible riders before making another offer to a previously tried rider. A resolved rider can be reconsidered after a 10-second default cooldown. Existing offers remain visible during their window to active owners even if location freshness subsequently drops. Phase 4B must revalidate freshness, activity, ownership, capacity and expiration under lock before accepting.
+Offers reserve one slot for exactly 30 seconds. At expiry they stop counting toward capacity and vanish from reads even if their stored state is still PENDING. The worker explicitly resolves an expired row before issuing a replacement. It prefers never-tried eligible riders before making another offer to a previously tried rider. A resolved rider can be reconsidered after a 10-second default cooldown. Existing offers remain visible during their window to active owners even if location freshness subsequently drops. Acceptance revalidates freshness, activity, ownership, capacity and expiration under lock.
 
-An unavailable rider pool reschedules the READY order with bounded jittered backoff. Jobs remain recoverable. Signed payment and READY are still required. Public offer acceptance, pickup and delivery remain Phase 4B work.
+An unavailable rider pool reschedules the READY order with bounded jittered backoff. Jobs remain recoverable. Signed payment and READY are required to issue a reservation.
+
+## Rider acceptance and fulfillment
+
+`POST /api/riders/{id}/offers/{offerId}/accept` requires the owning active rider's bearer token. Send no body or `{}`. The project-defined HTTP 200 response uses UUIDs and a UTC timestamp. The evaluator brief specifies the route and leaves its response schema open.
+
+```json
+{
+  "offer_id": "<uuid>",
+  "order_id": "<uuid>",
+  "assignment_id": "<uuid>",
+  "rider_id": "<uuid>",
+  "status": "ACCEPTED",
+  "order_status": "READY",
+  "accepted_at": "2026-12-22T09:30:00Z"
+}
+```
+
+A replay of the same accepted offer returns the original assignment ID and timestamp, with the current order status. It performs no writes even after delivery or after the original deadline. New acceptance requires database time strictly before `expires_at` after all row lock waits. The worker resolves expired offers. A live offer loses its reservation if the rider becomes ineligible during acceptance. That revocation and immediate requeue commit before HTTP 409. A fresh eligible rider who moves outside the initial search radius keeps the reservation. The capacity check counts all live holds and assignments except the hold being converted, then adds the proposed assignment.
+
+| HTTP | Acceptance errors |
+| --- | --- |
+| 401 | `AUTHENTICATION_REQUIRED` or `INVALID_TOKEN` for missing or invalid authentication. |
+| 403 | `FORBIDDEN` for authenticated non-riders. |
+| 404 | `NOT_FOUND` for a missing offer or ownership mismatch. |
+| 409 | `OFFER_EXPIRED`, `OFFER_REVOKED`, `RIDER_INELIGIBLE`, `ORDER_NOT_READY`, or `ORDER_ALREADY_ASSIGNED` for a conflict. |
+
+Authorized order reads add an optional `assignment` object with `id`, `rider_id`, `state`, and `accepted_at`. The order fields `picked_up_at` and `delivered_at` appear once recorded. A rider with a pending offer or without their own assignment receives 404 for GET and status updates. The assigned rider sees `pickup_location` and `delivery_location` as latitude and longitude while the assignment is ACTIVE or PICKED_UP. Delivered history remains visible to that rider with both points omitted. The original idempotent creation response remains the checkout snapshot.
+
+Send `{"status":"PICKED_UP"}` or `{"status":"DELIVERED"}` to the existing status endpoint using the assigned rider's bearer token. Both transitions update the assignment, order, history and outbox atomically. An inconsistent assignment transition returns 409 `INVALID_ASSIGNMENT_TRANSITION`. The committed delivery releases one slot. The worker continues scheduled retries for queued orders, using backoff to avoid polling an unavailable rider continuously.
 
 ## Mandatory scope
 

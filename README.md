@@ -1,6 +1,6 @@
 # Tomato Live
 
-Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 4A adds a concurrent PostgreSQL dispatch worker, capacity reservations, and timed rider offers. The [specification](docs/SPEC.md) records the external contract and remaining scope.
+Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 4B completes the local lifecycle from dispatch through rider acceptance, pickup, delivery, and capacity turnover. The [specification](docs/SPEC.md) records the external contract and remaining scope.
 
 ## Stack
 
@@ -40,6 +40,8 @@ uv run --locked --env-file ../.env uvicorn app.main:create_app --factory --host 
 
 Stop the Compose API with `docker compose stop api` first if running the host API on port 8000. Use a separate database for downgrade testing. Downgrading `0003_orders` drops order and payment data. Downgrading `0002_identity` drops identities. The baseline downgrade preserves PostGIS. Provision a migration identity with PostGIS extension privileges when setting up deployment.
 
+Alembic reads PostgreSQL's extension ownership catalog during drift checks. This lets the stock PostGIS image manage its extension tables while Alembic continues to report unexpected application tables.
+
 ## Authentication and local demo accounts
 
 From `backend/` after migration, provision the four local demo accounts.
@@ -56,7 +58,7 @@ Use `POST /api/auth/login` with an email and password. Copy the returned `access
 
 Set `ENABLE_EVAL_ACTORS=true` in the ignored local `.env` when exercising evaluator behavior and rerun `docker compose up -d --wait` to recreate the API with that setting. Set the same flag in the evaluation deployment environment. The route is hidden and returns HTTP 404 when disabled.
 
-When enabled, `POST /api/eval/actors` accepts the [exact request and response contract](docs/SPEC.md#external-api-contract) without an authorization header. It issues time-limited tokens for customers, restaurants, and riders. Rider identities include capacity and become dispatch-eligible only after a valid location ping in a later phase.
+When enabled, `POST /api/eval/actors` accepts the [exact request and response contract](docs/SPEC.md#external-api-contract) without an authorization header. It issues time-limited tokens for customers, restaurants, and riders. New riders receive a capacity and need a valid location ping to become dispatch-eligible.
 
 | Setting | Local default or purpose |
 | --- | --- |
@@ -90,6 +92,12 @@ An authenticated rider posts their own `{"lat":23.0225,"lng":72.5714}` to `/api/
 Compose starts a dedicated worker after migrations succeed. Run additional instances with `docker compose up -d --scale worker=2`. Use `docker compose logs -f worker` to see claim, recovery, search latency, capacity contention and offer outcomes. For host development from `backend/`, run `uv run --locked --env-file ../.env python -m app.dispatch.worker`.
 
 Worker settings are listed in `.env.example`. The default process has four concurrent database slots, claims up to four at once, and polls every 250 ms when idle. Jobs lease for 20 seconds. Pending offers expire after 30 seconds. See the [dispatch contract](docs/SPEC.md#dispatch-offer-policy) and [isolated worker smoke and workload](docs/PERFORMANCE.md#phase-4a-dispatch).
+
+## Rider acceptance and fulfillment
+
+Send `POST /api/riders/{id}/offers/{offerId}/accept` with the rider's bearer token and an empty body or `{}`. HTTP 200 includes the offer, assignment, order and rider IDs, the accepted offer state, current order status and original acceptance timestamp. An accepted offer can be retried with the same result identity, including after delivery. A pending offer expires at its PostgreSQL deadline, even if the worker has yet to resolve its row.
+
+The assigned rider can read `GET /api/orders/{id}` for the pickup and delivery points. Send `{"status":"PICKED_UP"}` and then `{"status":"DELIVERED"}` to `POST /api/orders/{id}/status` with that rider's token. Pickup keeps the slot occupied. Delivery releases it and the existing worker retries queued orders on their normal schedule. After delivery the rider can read assignment history with both coordinates omitted. See the [complete contract](docs/SPEC.md#rider-acceptance-and-fulfillment) and [isolated delivery checks](docs/PERFORMANCE.md#phase-4b-fulfillment).
 
 ## Checks
 
@@ -137,7 +145,8 @@ POSTGRES_DB=tomato_identity_test TOMATO_RUN_INTEGRATION=1 uv run --locked --env-
 - [x] Orders, transactional idempotency, signed mock payments, and READY enqueueing
 - [x] Rider location ingestion and indexed, freshness-aware candidate selection
 - [x] Dispatch workers, capacity reservations, pending offers, and reassignment
-- [ ] Offer acceptance, rider fulfillment, SSE and ETA, AI support, simulator, bonuses, and frontend
+- [x] Atomic offer acceptance, rider fulfillment, capacity release, and PostgreSQL race coverage
+- [ ] SSE and ETA, AI support, simulator, bonuses, and frontend
 
 **Deployment information** Pending deployment phase. The API above runs locally.
 

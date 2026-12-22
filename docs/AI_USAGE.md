@@ -21,3 +21,7 @@ Codex implemented and verified the location migration, ingest and candidate quer
 ## December 22, 2026 — Phase 4A
 
 Codex implemented the offer and assignment persistence, fenced PostgreSQL worker, capacity and expiry policies, rider offer API, concurrency tests, local smoke and benchmark, CI changes, and documentation. The owner supplied the phase requirements. No human-run benchmark, public acceptance implementation, or external deployment was recorded.
+
+## December 22, 2026 — Phase 4B
+
+The project owner supplied the Phase 4B requirements. Codex implemented offer acceptance and assignment-backed fulfillment, added database race and rollback tests, wrote the isolated delivery exercises, executed verification, and updated project documentation. The [phase status](STATUS.md) records the observed results. No human review, human-run benchmark, or external deployment was recorded.

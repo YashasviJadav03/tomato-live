@@ -1,27 +1,26 @@
 # Phase status
 
-## Phase 4A complete — December 22, 2026
+## Phase 4B complete — December 22, 2026
 
-- Compose runs a separate PostgreSQL dispatch worker. The existing READY transaction still enqueues one durable job.
-- `0005_dispatch` adds rider offers and the assignment schema, partial pending-offer and active-assignment uniqueness, and composite offer identity.
-- The worker claims jobs with SKIP LOCKED, fences each claim with a unique token, reserves rider capacity under lock, and resolves and replaces expired offers.
-- Active riders can fetch their own current offers from `GET /api/riders/{id}/offers`.
+- Own-offer acceptance converts the reservation to an ACTIVE assignment, appends one durable event and clears the dispatch lease in the same transaction.
+- Assigned riders can read their order, pick it up and deliver it. Delivery releases the slot when the assignment and order commit together. Delivered history omits both coordinates.
+- Migration 0006 adds the full order/rider assignment lookup index. PostgreSQL still enforces one active assignment per order.
 
 ## Observed verification
 
 | Check | Result |
 | --- | --- |
-| Locked dependency checks, Ruff lint and format, strict mypy, actionlint | Passed. |
-| Local tests | 194 passed, including 130 unit and 64 integration. Statement coverage was 74% overall, 88.4% for dispatch, 92% for dispatch service and 100% for queue code. Standalone CLI and process behavior were exercised in Compose. |
-| PostgreSQL contention | Eight competing claimers produced one lease. Five workers processed 20 jobs against one capacity-two rider and produced two offers. With capacities 1, 2 and 3, five workers produced six offers across 20 jobs. Zero capacity or uniqueness violations. |
-| Recovery and filtering | Full closest candidates, strict expiry and delayed cleanup, stale and recovered leases, expiry during a rider-lock wait, rollback after offer insertion, explicit retries, assignment slot accounting, exact offers response, and worker draining passed. |
-| Alembic | Development upgraded from `0004_locations`. Fresh upgrade, isolated downgrade, re-upgrade, offline SQL, and metadata drift passed. |
-| Docker and HTTP | Local API, PostgreSQL, Redis and worker running. Health, Swagger, OpenAPI and Phase 2 checkout/payment/READY smoke passed. |
-| Real dispatch smoke | First offer 144.35 ms after READY. It lasted 30 seconds and was replaced 145.70 ms after expiry. Exactly one valid pending offer remained. |
-| 100-order isolated workload | Two workers, 100 fresh riders with capacity two, 100 unique first offers at 29.0/s. Zero duplicate valid offers, capacity violations or worker errors. READY-to-first-offer p50/p95/p99 were 1,149.78/2,246.13/2,299.27 ms. |
+| Quality and regression | Locked dependencies, Ruff lint and format, strict mypy and actionlint passed. All 210 tests passed, including 130 unit and 80 PostgreSQL/PostGIS and Redis integration tests. Branch-enabled coverage was 70% overall, 96% for acceptance and 95% for order service. |
+| Races and rollback | Twenty concurrent accepts returned one assignment and one acceptance event. Requests waiting on either the rider profile or account lock crossed the database deadline and returned 409. Old and replacement offers, lease fencing, assignment authorization, role/location/capacity revalidation, eight-way pickup and delivery, capacity turnover and both rollback injections passed. |
+| Migrations | Local Compose reached 0006. Fresh upgrade, isolated downgrades to 0005 and base, preserved table and PostGIS checks, re-upgrade and offline SQL passed. Alembic passed drift checks on both database layouts and detected a deliberately unmodeled table in the isolated database. |
+| Compose and HTTP | Local API, PostgreSQL and Redis healthy with the dispatch worker running. Health, Swagger, OpenAPI, checkout, payment replay, genuine 30-second offer expiry and late HTTP 409 passed. Three paid orders delivered with one capacity-two rider. The next offer arrived 1,722.55 ms after capacity release. All three jobs finished. |
+| 100-rider, 300-order workload | Two workers completed 300 assignments and deliveries in 48.64 s. Across 116 database observations there were zero duplicate assignments, overlapping claims or capacity violations. Zero HTTP server errors, expired offers or queued orders at the end. |
+| Hosted verification | GitHub Actions runs quality and integration checks, including the migration round trip. [GitHub Actions](https://github.com/YashasviJadav03/tomato-live/actions) |
 
-See [performance and reproduction](PERFORMANCE.md#phase-4a-dispatch) and [hosted CI](https://github.com/YashasviJadav03/tomato-live/actions). Phase 3 results are recorded in commit `94730ae`.
+See [measured results and reproduction](PERFORMANCE.md#phase-4b-fulfillment) and the [exact acceptance contract](SPEC.md#rider-acceptance-and-fulfillment). Phase 4A results are recorded in commit `b0d1572`.
 
-## Phase 4B handoff
+## Open questions and next phase
 
-Use `lock_order`, the job row lock, `lock_rider`, then offer and assignment locks in that order. Read database time after the locks and call `offer_is_live`. Revalidate ownership, READY and paid state, role, freshness, distance and capacity. The capacity helpers accept `exclude_offer_id` for converting an existing reservation. Update the offer to ACCEPTED, insert one ACTIVE assignment, mark the job DONE and append an outbox event in one transaction. Pickup and delivery should use that assignment as the authorization source. PICKED_UP still occupies the slot. DELIVERED releases it under the same rider lock.
+- Confirm evaluator expectations for acceptance response fields and error codes, tracking payloads, bearer-token handling for SSE and reconnect semantics. Current acceptance fields are project-defined.
+- Backlog turnover uses scheduled PostgreSQL retries and jitter. This phase exercised local Compose and isolated workloads. Public deployment verification remains pending.
+- Phase 5 can build authenticated customer tracking and ETA from the assignment, latest rider point and versioned order outbox. Start with [the tracking interfaces](../ARCHITECTURE.md#planned-tracking). Redis publication, SSE and ETA are pending, along with AI support, the full simulator, bonuses and frontend.
