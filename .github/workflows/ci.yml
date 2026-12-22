@@ -57,6 +57,9 @@ jobs:
         run: |
           uv run --locked alembic upgrade head
           uv run --locked alembic check
+          uv run --locked alembic downgrade 0005_dispatch
+          assignment_index="$(docker compose -f ../compose.yaml exec -T postgres psql -U tomato_live -d "$POSTGRES_DB" -Atc "SELECT to_regclass('ix_delivery_assignments_order_rider') IS NULL AND to_regclass('delivery_assignments') IS NOT NULL")"
+          test "$assignment_index" = t
           uv run --locked alembic downgrade 0004_locations
           offers="$(docker compose -f ../compose.yaml exec -T postgres psql -U tomato_live -d "$POSTGRES_DB" -Atc "SELECT to_regclass('rider_offers') IS NULL AND to_regclass('rider_locations') IS NOT NULL")"
           test "$offers" = t

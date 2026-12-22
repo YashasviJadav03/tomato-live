@@ -203,7 +203,7 @@ async def test_itemized_reads_ownership_and_checkout_retry(scenario: Scenario) -
         "lat": 23.0225,
         "lng": 72.5714,
     }
-    for role, expected in [("other_customer", 404), ("other_restaurant", 404), ("rider", 403)]:
+    for role, expected in [("other_customer", 404), ("other_restaurant", 404), ("rider", 404)]:
         result = await scenario.client.get(get_path, headers=scenario.auth(role))
         assert result.status_code == expected
         assert (await scenario.move(order_id, "ACCEPTED", role)).status_code == expected
@@ -217,7 +217,7 @@ async def test_itemized_reads_ownership_and_checkout_retry(scenario: Scenario) -
     ready = await scenario.move(order_id, "READY")
     assert ready.status_code == 200 and ready.json()["ready_at"] is not None
     assert code(await scenario.move(order_id, "READY")) == "INVALID_ORDER_TRANSITION"
-    assert (await scenario.move(order_id, "PICKED_UP", "rider")).status_code == 403
+    assert (await scenario.move(order_id, "PICKED_UP", "rider")).status_code == 404
     replay = await scenario.create("lifecycle", items=items, total=None)
     assert replay.status_code == 201 and replay.json() == original
     assert code(await scenario.create("lifecycle", total=60000)) == "IDEMPOTENCY_CONFLICT"

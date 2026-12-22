@@ -39,6 +39,7 @@ def record_decision(
     radius: float | None = None,
     distance: float | None = None,
     replacement: bool = False,
+    assignment_id: UUID | None = None,
 ) -> None:
     order.version += 1
     session.add(
@@ -55,6 +56,11 @@ def record_decision(
                 "distance_meters": distance,
                 "reason": offer.resolution_reason,
                 "replacement": replacement,
+                **(
+                    {"assignment_id": str(assignment_id), "assignment_state": "ACTIVE"}
+                    if assignment_id is not None
+                    else {}
+                ),
             },
         )
     )

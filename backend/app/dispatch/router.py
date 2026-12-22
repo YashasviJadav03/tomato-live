@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from app.actors.models import Actor, ActorRole
 from app.api.dependencies import AppResources
 from app.auth.dependencies import require_owner, require_roles
+from app.dispatch.acceptance import AcceptanceResult, accept_offer
 from app.dispatch.eligibility import valid_pending_offer
 from app.dispatch.models import RiderOffer
 
@@ -46,3 +47,15 @@ async def get_offers(
                 for offer_id, order_id in rows.tuples()
             ]
         )
+
+
+@router.post("/{id}/offers/{offerId}/accept")
+async def accept(
+    id: UUID,
+    offerId: UUID,
+    actor: Annotated[Actor, Depends(require_roles(ActorRole.RIDER))],
+    resources: AppResources,
+) -> AcceptanceResult:
+    """Accept a pending offer or return its already committed assignment. No body is required."""
+    require_owner(actor, id, conceal=True)
+    return await accept_offer(resources.sessions, actor.id, offerId)

@@ -41,7 +41,7 @@ async def test_real_readiness_postgis_and_migration() -> None:
             )
             revision = await session.scalar(text("SELECT version_num FROM alembic_version"))
         assert distance == 0
-        assert revision == "0005_dispatch"
+        assert revision == "0006_assignment_lookup"
 
 
 @pytest.mark.asyncio

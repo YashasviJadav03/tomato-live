@@ -8,9 +8,12 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.actors.models import Actor, ActorRole, RestaurantProfile
-from app.auth.dependencies import require_owner
+from app.auth.dependencies import authentication_error, require_owner
 from app.core.errors import PublicError
 from app.core.geography import Coordinates, geography_point
+from app.dispatch.eligibility import lock_rider, rider_account_active
+from app.dispatch.models import AssignmentState, DeliveryAssignment
+from app.dispatch.queue import db_time
 from app.orders.models import (
     DispatchJob,
     Order,
@@ -21,6 +24,7 @@ from app.orders.models import (
 )
 from app.orders.policy import OrderStatus, PaymentStatus, validate_transition
 from app.orders.schemas import (
+    AssignmentView,
     CreatedOrder,
     CreateOrder,
     ItemView,
@@ -109,6 +113,8 @@ def record_status(
     previous: OrderStatus | None,
     actor_id: UUID,
     now: datetime,
+    *,
+    assignment: DeliveryAssignment | None = None,
 ) -> None:
     session.add(
         OrderStatusHistory(
@@ -131,6 +137,15 @@ def record_status(
                 "status": order.status.value,
                 "previous_status": previous.value if previous else None,
                 "refund_review_required": order.refund_review_required,
+                **(
+                    {
+                        "assignment_id": str(assignment.id),
+                        "assignment_state": assignment.state.value,
+                        "rider_id": str(assignment.rider_id),
+                    }
+                    if assignment is not None
+                    else {}
+                ),
             },
         )
     )
@@ -150,22 +165,54 @@ def require_order_owner(actor: Actor, order: Order) -> None:
     require_owner(actor, owner, conceal=True)
 
 
+async def lock_owned_assignment(
+    session: AsyncSession,
+    order_id: UUID,
+    rider_id: UUID,
+) -> DeliveryAssignment:
+    # The order is already locked. Pickup and delivery leave the job and offer untouched.
+    assignment_id = await session.scalar(
+        select(DeliveryAssignment.id)
+        .where(DeliveryAssignment.order_id == order_id, DeliveryAssignment.rider_id == rider_id)
+        .order_by(DeliveryAssignment.accepted_at.desc(), DeliveryAssignment.id)
+        .limit(1)
+    )
+    if assignment_id is None:
+        raise PublicError(404, "NOT_FOUND", "Order not found")
+    await lock_rider(session, rider_id)
+    assignment = await session.get_one(DeliveryAssignment, assignment_id, with_for_update=True)
+    if not await rider_account_active(session, rider_id):
+        raise authentication_error("INVALID_TOKEN", "Rider account is not active")
+    return assignment
+
+
 async def change_status(
     sessions: async_sessionmaker[AsyncSession], actor: Actor, order_id: UUID, change: StatusChange
 ) -> OrderState:
-    # Rider authorization requires an authoritative assignment, which a later phase will provide.
-    if actor.role not in {ActorRole.CUSTOMER, ActorRole.RESTAURANT}:
+    if actor.role is ActorRole.ADMIN:
         raise PublicError(403, "FORBIDDEN", "Access denied")
 
     async with sessions.begin() as session:
         order = await lock_order(session, order_id)
-        require_order_owner(actor, order)
+        assignment = None
+        if actor.role is ActorRole.RIDER:
+            assignment = await lock_owned_assignment(session, order.id, actor.id)
+        else:
+            require_order_owner(actor, order)
+
         previous = order.status
         validate_transition(
-            previous, change.status, actor.role, order.payment_status, change.reason
+            previous,
+            change.status,
+            actor.role,
+            order.payment_status,
+            change.reason,
+            assigned_rider=assignment is not None,
         )
 
-        now = datetime.now(UTC)
+        now = await db_time(session) if assignment is not None else datetime.now(UTC)
+        if assignment is not None:
+            transition_assignment(assignment, change.status, now)
         order.status = change.status
         order.updated_at = now
         order.version += 1
@@ -175,40 +222,92 @@ async def change_status(
             case OrderStatus.READY:
                 order.ready_at = now
                 session.add(DispatchJob(order_id=order.id, run_after=now))
+            case OrderStatus.PICKED_UP:
+                order.picked_up_at = now
+            case OrderStatus.DELIVERED:
+                order.delivered_at = now
             case OrderStatus.CANCELLED:
                 order.cancelled_at = now
                 order.cancellation_reason = change.reason
                 order.refund_review_required = order.payment_status is PaymentStatus.SUCCEEDED
 
-        record_status(session, order, previous, actor.id, now)
+        record_status(session, order, previous, actor.id, now, assignment=assignment)
         result = OrderState.model_validate(order)
     return result
+
+
+def transition_assignment(
+    assignment: DeliveryAssignment,
+    target: OrderStatus,
+    now: datetime,
+) -> None:
+    if target is OrderStatus.PICKED_UP and assignment.state is AssignmentState.ACTIVE:
+        assignment.state = AssignmentState.PICKED_UP
+        assignment.picked_up_at = now
+    elif target is OrderStatus.DELIVERED and assignment.state is AssignmentState.PICKED_UP:
+        assignment.state = AssignmentState.DELIVERED
+        assignment.delivered_at = now
+    else:
+        raise PublicError(
+            409, "INVALID_ASSIGNMENT_TRANSITION", "Assignment does not allow this transition"
+        )
 
 
 async def get_order(
     sessions: async_sessionmaker[AsyncSession], actor: Actor, order_id: UUID
 ) -> OrderView:
-    if actor.role is ActorRole.RIDER:
-        raise PublicError(403, "FORBIDDEN", "Access denied")
+    is_rider = actor.role is ActorRole.RIDER
+    latest = select(DeliveryAssignment.id).where(DeliveryAssignment.order_id == Order.id)
+    if is_rider:
+        latest = latest.where(DeliveryAssignment.rider_id == actor.id)
+    latest_id = latest.order_by(DeliveryAssignment.accepted_at.desc(), DeliveryAssignment.id).limit(
+        1
+    )
+    pickup = cast(RestaurantProfile.pickup_location, Geometry("POINT", srid=4326))
+    dropoff = cast(Order.delivery_location, Geometry("POINT", srid=4326))
     async with sessions() as session:
-        order = await session.get(Order, order_id)
-        if order is None:
-            raise PublicError(404, "NOT_FOUND", "Order not found")
-        delivery = None
-        if actor.role is not ActorRole.ADMIN:
-            require_order_owner(actor, order)
-            point = cast(Order.delivery_location, Geometry("POINT", srid=4326))
-            lat, lng = (
-                await session.execute(
-                    select(func.ST_Y(point), func.ST_X(point)).where(Order.id == order_id)
+        row = (
+            await session.execute(
+                select(
+                    Order,
+                    DeliveryAssignment,
+                    func.ST_Y(pickup),
+                    func.ST_X(pickup),
+                    func.ST_Y(dropoff),
+                    func.ST_X(dropoff),
                 )
-            ).one()
-            delivery = Coordinates(lat=lat, lng=lng)
+                .select_from(Order)
+                .join(RestaurantProfile, RestaurantProfile.actor_id == Order.restaurant_id)
+                .outerjoin(
+                    DeliveryAssignment,
+                    DeliveryAssignment.id == latest_id.correlate(Order).scalar_subquery(),
+                )
+                .where(Order.id == order_id)
+            )
+        ).one_or_none()
+        if row is None:
+            raise PublicError(404, "NOT_FOUND", "Order not found")
+        order, assignment, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng = row._tuple()
+        if is_rider:
+            if assignment is None:
+                raise PublicError(404, "NOT_FOUND", "Order not found")
+            visible = assignment.state is not AssignmentState.DELIVERED
+        else:
+            visible = actor.role is not ActorRole.ADMIN
+            if visible:
+                require_order_owner(actor, order)
+
         items = await session.scalars(
             select(OrderItem).where(OrderItem.order_id == order_id).order_by(OrderItem.position)
         )
         return OrderView(
             **OrderState.model_validate(order).model_dump(),
-            delivery_location=delivery,
+            assignment=AssignmentView.model_validate(assignment)
+            if assignment is not None
+            else None,
+            pickup_location=Coordinates(lat=pickup_lat, lng=pickup_lng)
+            if visible and is_rider
+            else None,
+            delivery_location=Coordinates(lat=dropoff_lat, lng=dropoff_lng) if visible else None,
             items=[ItemView.model_validate(item) for item in items],
         )

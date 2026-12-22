@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.core.geography import Coordinates
+from app.dispatch.models import AssignmentState
 from app.orders.policy import MAX_AMOUNT, MAX_QUANTITY, OrderStatus, PaymentStatus
 
 MinorAmount = Annotated[int, Field(strict=True, gt=0, le=MAX_AMOUNT)]
@@ -96,6 +97,17 @@ class ItemView(ItemInput):
     model_config = ConfigDict(from_attributes=True)
 
 
+class AssignmentView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    rider_id: UUID
+    state: AssignmentState
+    accepted_at: datetime
+
+
 class OrderView(OrderState):
+    assignment: AssignmentView | None = None
+    pickup_location: Coordinates | None = None
     delivery_location: Coordinates | None = None
     items: list[ItemView]

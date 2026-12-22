@@ -84,6 +84,7 @@ class DeliveryAssignment(Base):
             ondelete="RESTRICT",
         ),
         UniqueConstraint("accepted_offer_id", name="uq_delivery_assignments_offer"),
+        Index("ix_delivery_assignments_order_rider", "order_id", "rider_id"),
         Index(
             "uq_delivery_assignments_active_order",
             "order_id",

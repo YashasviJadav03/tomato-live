@@ -44,7 +44,7 @@ def create_app(
     app = FastAPI(
         title="Tomato Live",
         description="Tomato Live identity, order lifecycle, payments, and service health.",
-        version="0.5.0",
+        version="0.6.0",
         lifespan=lifespan,
     )
     app.state.settings = config

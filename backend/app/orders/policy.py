@@ -54,7 +54,8 @@ def validate_transition(
         raise PublicError(403, "FORBIDDEN", "Access denied")
 
     if (
-        target in {OrderStatus.ACCEPTED, OrderStatus.READY}
+        target
+        in {OrderStatus.ACCEPTED, OrderStatus.READY, OrderStatus.PICKED_UP, OrderStatus.DELIVERED}
         and payment is not PaymentStatus.SUCCEEDED
     ):
         raise PublicError(409, "PAYMENT_REQUIRED", "Order payment must succeed first")

@@ -112,3 +112,26 @@ async def finish_claim(
     )
     if result is None:
         raise LeaseLost
+
+
+async def lock_order_job(session: AsyncSession, order_id: UUID) -> DispatchJob:
+    return (
+        await session.scalars(
+            select(DispatchJob).where(DispatchJob.order_id == order_id).with_for_update()
+        )
+    ).one()
+
+
+def complete_accepted_job(job: DispatchJob) -> None:
+    """Complete an assigned order's job while holding its order and job locks."""
+    job.state = "DONE"
+    job.lease_owner = job.lease_expires_at = None
+    job.last_failure_code = None
+
+
+def requeue_revoked_offer(job: DispatchJob, now: datetime) -> None:
+    """Invalidate any outstanding claim and put an unassigned order back on the queue."""
+    job.state = "PENDING"
+    job.run_after = now
+    job.lease_owner = job.lease_expires_at = None
+    job.last_failure_code = None

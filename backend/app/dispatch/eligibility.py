@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.actors.models import RiderProfile
+from app.actors.models import Actor, ActorRole, RiderProfile
 from app.dispatch.models import AssignmentState, DeliveryAssignment, OfferStatus, RiderOffer
 from app.locations.candidates import NearbyRider, nearby_rider_query
 from app.locations.models import RiderLocation
@@ -71,6 +71,30 @@ def has_capacity(exclude_offer_id: UUID | None = None) -> ColumnElement[bool]:
     )
 
 
+async def acceptance_location(
+    session: AsyncSession, rider_id: UUID, offer_id: UUID
+) -> datetime | None:
+    """Read eligibility and the latest ping after the rider profile lock is held."""
+    locations = await session.scalars(
+        select(RiderLocation.last_seen_at)
+        .join(RiderProfile, RiderProfile.actor_id == RiderLocation.rider_id)
+        .join(Actor, Actor.id == RiderProfile.actor_id)
+        .where(
+            RiderProfile.actor_id == rider_id,
+            Actor.role == ActorRole.RIDER,
+            Actor.is_active,
+            occupied_slots(
+                RiderProfile.actor_id.expression,
+                func.statement_timestamp(),
+                exclude_offer_id=offer_id,
+            )
+            < RiderProfile.capacity,
+        )
+        .with_for_update(read=True, of=Actor)
+    )
+    return locations.one_or_none()
+
+
 async def lock_rider(session: AsyncSession, rider_id: UUID) -> None:
     # NO KEY UPDATE conflicts with other reservations but permits FK key-share locks from pings.
     await session.execute(
@@ -78,6 +102,15 @@ async def lock_rider(session: AsyncSession, rider_id: UUID) -> None:
         .where(RiderProfile.actor_id == rider_id)
         .with_for_update(key_share=True)
     )
+
+
+async def rider_account_active(session: AsyncSession, rider_id: UUID) -> bool:
+    actor_id = await session.scalar(
+        select(Actor.id)
+        .where(Actor.id == rider_id, Actor.role == ActorRole.RIDER, Actor.is_active)
+        .with_for_update(read=True)
+    )
+    return actor_id is not None
 
 
 async def find_eligible_rider(
