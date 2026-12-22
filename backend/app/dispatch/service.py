@@ -105,7 +105,7 @@ async def try_dispatch(
     excluded: set[UUID],
 ) -> Result:
     async with sessions.begin() as session:
-        # This hierarchy also applies to future offer acceptance.
+        # Acceptance acquires the same order and job locks before touching rider capacity.
         order = await lock_order(session, claim.order_id)
         job = await lock_job(session, claim)
         assigned = await session.scalar(

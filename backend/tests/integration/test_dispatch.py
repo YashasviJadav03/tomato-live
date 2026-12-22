@@ -821,8 +821,10 @@ async def test_acceptance_fences_worker_already_waiting_for_order(
     assert len(await dispatch.offers()) == len(await dispatch.assignments()) == 1
 
 
-async def test_acceptance_uses_database_time_after_rider_lock_wait(
+@pytest.mark.parametrize("blocking_row", ["rider_profile", "actor"])
+async def test_acceptance_uses_database_time_after_lock_wait(
     dispatch: DispatchFixture,
+    blocking_row: str,
 ) -> None:
     (rider,) = await dispatch.make_riders([1])
     (order,) = await dispatch.make_orders(1, due=False)
@@ -837,11 +839,9 @@ async def test_acceptance_uses_database_time_after_rider_lock_wait(
             dispatch.resources.sessions.begin() as blocker,
             dispatch.resources.sessions() as monitor,
         ):
-            await blocker.execute(
-                select(RiderProfile.actor_id)
-                .where(RiderProfile.actor_id == rider)
-                .with_for_update()
-            )
+            # The account lock is taken during eligibility, after the first expiry check.
+            key = Actor.id if blocking_row == "actor" else RiderProfile.actor_id
+            await blocker.execute(select(key).where(key == rider).with_for_update())
             pid = cast(int, await blocker.scalar(select(func.pg_backend_pid())))
             outcome = group.create_task(accept_http(dispatch, rider, offer_id))
             await wait_for_lock(monitor, pid)
