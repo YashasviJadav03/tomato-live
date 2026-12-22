@@ -26,6 +26,13 @@ class Settings(BaseSettings):
     eval_token_ttl_minutes: int = Field(default=720, ge=1, le=1440)
     payment_webhook_secret: SecretStr | None = None
     payment_webhook_tolerance_seconds: int = Field(default=300, ge=1, le=3600)
+    dispatch_worker_concurrency: int = Field(default=4, ge=1, le=16)
+    dispatch_claim_batch_size: int = Field(default=4, ge=1, le=32)
+    dispatch_idle_seconds: float = Field(default=0.25, ge=0.05, le=10)
+    dispatch_lease_seconds: float = Field(default=20, ge=1, le=120)
+    dispatch_radius_meters: float = Field(default=5000, gt=0, le=100_000)
+    dispatch_retry_seconds: float = Field(default=2, ge=0.5, le=60)
+    dispatch_offer_cooldown_seconds: float = Field(default=10, ge=1, le=120)
     enable_eval_actors: bool = False
     eval_max_riders: int = Field(default=1000, ge=1, le=5000)
     eval_max_restaurants: int = Field(default=100, ge=1, le=5000)

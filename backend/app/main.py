@@ -16,6 +16,7 @@ from app.core.errors import PublicError, http_error, public_error, validation_er
 from app.core.logging import application_logger
 from app.core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from app.core.resources import open_resources
+from app.dispatch.router import router as offers_router
 from app.evaluation.router import router as evaluation_router
 from app.locations.router import router as locations_router
 from app.orders.router import router as orders_router
@@ -43,7 +44,7 @@ def create_app(
     app = FastAPI(
         title="Tomato Live",
         description="Tomato Live identity, order lifecycle, payments, and service health.",
-        version="0.4.0",
+        version="0.5.0",
         lifespan=lifespan,
     )
     app.state.settings = config
@@ -55,6 +56,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(orders_router)
     app.include_router(locations_router)
+    app.include_router(offers_router)
     app.include_router(payments_router)
     if config.enable_eval_actors:
         app.include_router(evaluation_router)

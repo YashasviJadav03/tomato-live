@@ -78,6 +78,24 @@ services:
       timeout: 6s
       retries: 3
 
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.dispatch.worker"]
+    environment:
+      <<: *backend-environment
+      DISPATCH_WORKER_CONCURRENCY: ${DISPATCH_WORKER_CONCURRENCY:-4}
+      DISPATCH_CLAIM_BATCH_SIZE: ${DISPATCH_CLAIM_BATCH_SIZE:-4}
+      DISPATCH_IDLE_SECONDS: ${DISPATCH_IDLE_SECONDS:-0.25}
+      DISPATCH_LEASE_SECONDS: ${DISPATCH_LEASE_SECONDS:-20}
+      DISPATCH_RADIUS_METERS: ${DISPATCH_RADIUS_METERS:-5000}
+      DISPATCH_RETRY_SECONDS: ${DISPATCH_RETRY_SECONDS:-2}
+      DISPATCH_OFFER_COOLDOWN_SECONDS: ${DISPATCH_OFFER_COOLDOWN_SECONDS:-10}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 60s
+
 networks:
   tomato:
     driver: bridge

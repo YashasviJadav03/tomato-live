@@ -143,9 +143,9 @@ async def main() -> None:
                 select(DispatchJob.state).where(DispatchJob.order_id == UUID(order_id))
             )
         )
-    if jobs != ["PENDING"]:
-        raise RuntimeError("Expected exactly one pending dispatch job")
-    print(f"Order {order_id} READY / SUCCEEDED with one PENDING dispatch job")
+    if len(jobs) != 1 or jobs[0] not in {"PENDING", "LEASED"}:
+        raise RuntimeError("Expected exactly one recoverable dispatch job")
+    print(f"Order {order_id} READY / SUCCEEDED with one {jobs[0]} dispatch job")
 
 
 if __name__ == "__main__":

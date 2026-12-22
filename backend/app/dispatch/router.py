@@ -1,0 +1,48 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+from sqlalchemy import func, select
+
+from app.actors.models import Actor, ActorRole
+from app.api.dependencies import AppResources
+from app.auth.dependencies import require_owner, require_roles
+from app.dispatch.eligibility import valid_pending_offer
+from app.dispatch.models import RiderOffer
+
+router = APIRouter(prefix="/api/riders", tags=["Rider offers"])
+
+
+class OfferSummary(BaseModel):
+    offer_id: UUID
+    order_id: UUID
+
+
+class OffersResponse(BaseModel):
+    offers: list[OfferSummary]
+
+
+@router.get("/{id}/offers")
+async def get_offers(
+    id: UUID,
+    actor: Annotated[Actor, Depends(require_roles(ActorRole.RIDER))],
+    resources: AppResources,
+) -> OffersResponse:
+    """List the authenticated rider's unexpired pending delivery offers."""
+    require_owner(actor, id, conceal=True)
+    async with resources.sessions() as session:
+        rows = await session.execute(
+            select(RiderOffer.id, RiderOffer.order_id)
+            .where(
+                RiderOffer.rider_id == actor.id,
+                valid_pending_offer(func.statement_timestamp()),
+            )
+            .order_by(RiderOffer.created_at, RiderOffer.id)
+        )
+        return OffersResponse(
+            offers=[
+                OfferSummary(offer_id=offer_id, order_id=order_id)
+                for offer_id, order_id in rows.tuples()
+            ]
+        )
