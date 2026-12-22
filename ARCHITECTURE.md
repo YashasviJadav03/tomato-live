@@ -2,7 +2,7 @@
 
 ## System boundaries
 
-The FastAPI process serves health, identity, evaluation actors, orders, payment webhooks, rider locations, offer acceptance, and fulfillment. Its lifespan owns async connection resources and the password verifier.
+The FastAPI process serves health, identity, evaluation actors, orders, payment webhooks, rider locations, fulfillment, and authenticated customer tracking. Its lifespan owns the connection resources, password verifier, and shared Redis subscriber.
 
 ```mermaid
 flowchart LR
@@ -12,11 +12,13 @@ flowchart LR
     Migration["Alembic one-shot migration"] --> DB
     API -- "Orders, rider locations, acceptance, fulfillment, outbox" --> DB
     Worker["Dispatch worker"] -- "claim, offer, retry" --> DB
-    Worker -. "planned Pub/Sub fan-out" .-> Cache
-    API -. "planned authenticated SSE and support" .-> Client
+    Publisher["Outbox publisher"] -- "claim committed events" --> DB
+    Publisher -- "version notices" --> Cache
+    Cache -- "order and GPS wake-ups" --> API
+    API -- "authenticated order SSE" --> Client
 ```
 
-The modular monolith keeps HTTP adaptation, domain rules and database transactions within one backend. Rider location, indexed candidate selection, concurrent offers, acceptance and fulfillment are operational locally. Tracking and support are planned. Routes validate and authorize. Application services own domain rules and transaction boundaries. The worker shares settings and transaction logic and runs as a separate process with its own lifecycle. HTTP handlers record READY and enqueue work within the same transaction.
+The modular monolith keeps HTTP adaptation, domain rules and database transactions within one backend. Rider location, indexed candidate selection, concurrent offers, fulfillment and customer tracking are operational locally. Routes validate and authorize. Application services own domain rules and transaction boundaries. The worker runs as a separate process and shares settings and transaction logic. HTTP handlers record READY and enqueue work within the same transaction.
 
 ## Implemented foundation
 
@@ -98,7 +100,7 @@ The order version increases for each committed payment, lifecycle change, or rec
 | Rider offer | Each offer references one order and one rider profile. One stored PENDING offer per order holds a slot until its deadline. |
 | Delivery assignment | Composite offer identity ties the assignment to the accepted offer, order, and rider. Partial uniqueness allows one active assignment per order. The order/rider index supports assignment-backed reads and history. |
 | Dispatch job | One durable row per order. Acceptance commits it as DONE and clears its worker claim. |
-| Tracking history | Future SSE uses the existing versioned outbox and current assignment and location rows for recovery. |
+| Tracking history | SSE uses the versioned outbox and current assignment and location rows for recovery. |
 
 ## Order lifecycle
 
@@ -214,16 +216,54 @@ The write path performs the normal JWT actor lookup and one location UPSERT with
 
 The internal query uses indexed `ST_DWithin`, exact spheroidal meter distance, UUID tie breaking, and statement-time freshness. Dispatch applies capacity and reservation predicates before LIMIT, then rechecks eligibility under the rider lock. [PostGIS ST_DWithin](https://postgis.net/docs/ST_DWithin.html)
 
-See [the measured plans and workload](docs/PERFORMANCE.md). Future Redis publishing can consume accepted committed results for realtime tracking. The location request currently writes only PostgreSQL and does not generate durable outbox records for pings.
+Accepted GPS writes send best-effort revision notices after commit. The persisted latest point is the recovery source. [Measured plans and workload](docs/PERFORMANCE.md)
 
-## Planned tracking
+## Realtime tracking
 
-The next phase can join `DeliveryAssignment.order_id` and `rider_id` in ACTIVE or PICKED_UP state with `RiderLocation.position`, `last_seen_at`, and `revision`. `OrderEvent` provides `order_id`, `version`, `occurred_at`, `event_type`, and `payload`. The `dispatch.offer_accepted` payload identifies the offer, assignment and rider and includes `assignment_state`. The `order.status_changed` event adds assignment ID, state and rider ID for pickup and delivery alongside `status` and `previous_status`. Persisted events contain no location coordinates or bearer tokens. Snapshots can join the pickup and delivery locations under tracking authorization.
+The gateway reuses a parameterized statement to join the owning customer, order, current assignment, latest authorized rider point and route endpoints. It reads immutable replay rows up to the snapshot's version. Each read uses a short-lived session. An idle connection occupies one local registration and one coalesced wake flag. A stream registering before its initial read immediately reconciles after the first snapshot and periodically from then on. Background reconciliation defaults to four simultaneous reads inside the existing API pool. Its five-second interval varies from 4.75 to 5.5 seconds to dephase streams opened together. A newly assigned rider subscription also triggers a catch-up read.
 
-- Authorize a bearer-token SSE client for each order. Subscribe and recover via event IDs or a database snapshot, deduplicating overlap. Heartbeats keep the stream observable. Durable status and assignment changes flow through the outbox. Redis Pub/Sub distributes live updates across processes and is ephemeral. On reconnect, reload the active assignment, latest location and durable changes from PostgreSQL.
-- Start with a bounded distance/speed ETA estimate computed from the latest valid point and fulfillment phase. Expose unavailable estimates explicitly and only add a routing provider when measured error warrants it.
-- Redis is planned for fan-out and distributed rate limiting. Keep business correctness in PostgreSQL. Carry the rate limiter's outage policy and evaluator burst budgets into the bonus design.
-- Give AI support read-only, bounded tools that verify ownership at the application boundary and return structured facts. Treat user text and tool data as untrusted content. Use deterministic status and delay responses when the provider is unavailable and omit unavailable ETA facts. Log tool names and outcomes with sensitive fields redacted.
+```mermaid
+sequenceDiagram
+    participant Writer as Order API or dispatch worker
+    participant DB as PostgreSQL
+    participant Publisher
+    participant Redis
+    participant API as Tracking gateway
+    participant Customer as Authorized customer
+    Writer->>DB: Commit order change and versioned outbox row
+    Publisher->>DB: Lock unpublished rows with SKIP LOCKED
+    Publisher->>Redis: Publish order ID and version
+    Redis-->>Publisher: Acknowledge publication attempt
+    Publisher->>DB: Set published_at and commit
+    Redis-->>API: Wake order streams on each instance
+    API->>DB: Read owned snapshot and bounded event history
+    API-->>Customer: Send safe SSE data and durable cursor
+```
+
+The publisher holds only outbox row locks during one bounded Redis pipeline round trip. It uses one database connection per publisher, retries with capped backoff, and leaves rows unpublished on failure. A crash between Redis acknowledgement and commit can repeat notices. Acknowledgement with zero subscribers still counts. PostgreSQL retains the events, and replay uses versions regardless of notice order.
+
+```mermaid
+sequenceDiagram
+    participant Rider
+    participant API as Location API
+    participant DB as PostgreSQL
+    participant Redis
+    participant Gateway as Tracking gateways
+    participant Customer as Authorized customer
+    Rider->>API: POST authenticated location
+    API->>DB: Commit accepted point and next revision
+    API-->>Rider: Return committed result
+    API->>Redis: Publish rider ID and revision in a bounded background task
+    Redis-->>Gateway: Wake streams registered for that rider
+    Gateway->>DB: Recheck ownership, assignment and latest point
+    Gateway-->>Customer: Emit current location or availability via SSE
+```
+
+GPS updates persist only the latest point and revision. Redis carries no coordinates. Missed notices recover during periodic reconciliation, including while Redis is down. Customers receive only the current rider during their fulfillment. Slow streams coalesce notices and close if transport writes time out. Heartbeat comments carry no cursor. Access expires with the JWT, and reconciliation closes the connection if account activity, role, or ownership changes.
+
+The baseline ETA uses spherical geodesic lengths, a configurable road multiplier and constant speed, plus pickup handling before collection. It expresses estimate provenance and reports unavailable ETA for a stale rider. A browser frontend can use streaming fetch with a bearer header and reconnect from a durable cursor.
+
+Each API process has a PostgreSQL pool ceiling of 15 and shares one Redis Pub/Sub subscription across its streams. Dispatch workers retain four PostgreSQL connections each by default and the publisher uses one. One API, two workers and one publisher therefore have a combined ceiling of 24 PostgreSQL connections before migration and operator clients. Rate limiting and AI support remain planned.
 
 ## Trade-offs and scaling
 

@@ -200,6 +200,33 @@ Authorized order reads add an optional `assignment` object with `id`, `rider_id`
 
 Send `{"status":"PICKED_UP"}` or `{"status":"DELIVERED"}` to the existing status endpoint using the assigned rider's bearer token. Both transitions update the assignment, order, history and outbox atomically. An inconsistent assignment transition returns 409 `INVALID_ASSIGNMENT_TRANSITION`. The committed delivery releases one slot. The worker continues scheduled retries for queued orders, using backoff to avoid polling an unavailable rider continuously.
 
+## Customer tracking
+
+`GET /api/orders/{id}/track` takes the owning customer's bearer JWT and returns `text/event-stream`, `Cache-Control: no-store, no-cache, no-transform`, and `X-Accel-Buffering: no`. Missing and invalid authentication return 401. Other customer orders and missing orders return 404. Riders, restaurants, and admins receive 403. Admin tracking would require a separate operations route. Account activity, ownership and customer role are rechecked during reconciliation. The stream closes on loss of authorization, JWT expiry, terminal status, disconnect, or a timed-out write.
+
+Current-state `snapshot`, `reset`, `location`, and `availability` frames use the same typed fields documented in the [tracking API guide](../README.md#customer-order-tracking). `status` and `assignment` are historical metadata. They include the status and optional assignment state at that event's version, and omit location and rider identity. Dispatch offers and payment bookkeeping advance the private order version. The public stream reports lifecycle and accepted assignment changes. Replay runs before a current snapshot on a resumed connection.
+
+Save the last numeric SSE ID for this order and send it in `Last-Event-ID` on reconnect. IDs come from durable order versions. Snapshots checkpoint the current version if the preceding frame did not already carry it. A malformed cursor returns 422 `INVALID_EVENT_CURSOR`. A version ahead of the order or older than the replay limit produces a `reset` snapshot. GPS updates and heartbeat comments carry no ID. A GPS revision identifies the latest stored point for a rider. Intermediate pings may coalesce under backpressure, and reconnect returns the latest authorized point.
+
+Rider fields are null before assignment. During active fulfillment a fresh location is exposed only to the owning customer. At 60 seconds without a valid ping, availability becomes offline and the location and ETA are cleared. The last observation timestamp and revision may remain for offline diagnostics. Terminal orders emit a final snapshot and close. Delivery sets ETA to zero and cancellation leaves it null.
+
+The baseline has three quality values, `estimated`, `complete`, and `unavailable`. READY with a fresh active rider uses rider-to-pickup plus pickup-to-destination geodesic distance and pickup handling. PICKED_UP uses rider-to-destination distance. PLACED, ACCEPTED, unassigned READY and offline delivery have unavailable estimates.
+
+| Setting | Default and allowed range |
+| --- | --- |
+| `TRACKING_SPEED_KMH` | 20, from 3 to 100 |
+| `TRACKING_ROAD_MULTIPLIER` | 1.25, from 1 to 4 |
+| `TRACKING_PICKUP_SECONDS` | 120, from 0 to 1,800 |
+| `TRACKING_RECONCILE_SECONDS` | 5, from 0.25 to 30 |
+| `TRACKING_HEARTBEAT_SECONDS` | 15, from 0.25 to 60 |
+| `TRACKING_SEND_TIMEOUT_SECONDS` | 5, from 0.25 to 30 |
+| `TRACKING_MAX_STREAMS` | 256 per API process, from 1 to 5,000 |
+| `TRACKING_READ_CONCURRENCY` | 4 background snapshot reads per API process, from 1 to 10 |
+| `TRACKING_REPLAY_LIMIT` | 100 versions, from 1 to 1,000 |
+| `REALTIME_PUBLISH_TIMEOUT_SECONDS` | 0.25, from 0.05 to 2 |
+| `OUTBOX_BATCH_SIZE` | 32 rows, from 1 to 128 |
+| `OUTBOX_IDLE_SECONDS` | 0.25, from 0.05 to 10 |
+
 ## Mandatory scope
 
 ### M1. Authentication and authorization

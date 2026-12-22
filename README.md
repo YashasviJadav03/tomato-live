@@ -1,6 +1,6 @@
 # Tomato Live
 
-Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 4B completes the local lifecycle from dispatch through rider acceptance, pickup, delivery, and capacity turnover. The [specification](docs/SPEC.md) records the external contract and remaining scope.
+Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 5 adds authenticated live order tracking with rider locations, baseline delivery ETA, and reconnect recovery. The [specification](docs/SPEC.md) records the external contract and remaining scope.
 
 ## Stack
 
@@ -99,6 +99,29 @@ Send `POST /api/riders/{id}/offers/{offerId}/accept` with the rider's bearer tok
 
 The assigned rider can read `GET /api/orders/{id}` for the pickup and delivery points. Send `{"status":"PICKED_UP"}` and then `{"status":"DELIVERED"}` to `POST /api/orders/{id}/status` with that rider's token. Pickup keeps the slot occupied. Delivery releases it and the existing worker retries queued orders on their normal schedule. After delivery the rider can read assignment history with both coordinates omitted. See the [complete contract](docs/SPEC.md#rider-acceptance-and-fulfillment) and [isolated delivery checks](docs/PERFORMANCE.md#phase-4b-fulfillment).
 
+## Customer order tracking
+
+The owning customer can open `GET /api/orders/{id}/track` with their normal bearer token. A stream sends `text/event-stream`. Keep the token in an environment variable or other local client state. PowerShell example with an optional saved cursor from the same order:
+
+```powershell
+curl.exe -N -H "Authorization: Bearer $env:TOMATO_CUSTOMER_TOKEN" -H "Last-Event-ID: 12" "http://127.0.0.1:8000/api/orders/$env:TOMATO_ORDER_ID/track"
+```
+
+In WSL2 use `curl` and the shell variables `$TOMATO_CUSTOMER_TOKEN` and `$TOMATO_ORDER_ID`. For the first connection omit `Last-Event-ID`. A browser client should use streaming `fetch` with the authorization header. Only owning customers can subscribe, including when an admin can read the ordinary order endpoint.
+
+| SSE event | Meaning |
+| --- | --- |
+| `snapshot` | Current authorized state on initial connection, after replay and after a visible durable change. |
+| `status`, `assignment` | Historical transition metadata in ascending durable version order. Fields are `order_id`, `status`, `assignment_state`, `order_version`, and `occurred_at`. |
+| `location`, `availability` | Current state after a newer GPS revision or an online/offline change. These frames carry no SSE ID. |
+| `reset` | Current authorized state and a new cursor when the supplied version is ahead or outside the replay window. |
+
+Current-state frames include `order_id`, `status`, `assignment_state`, `rider_id`, `location` (`lat` and `lng`), `location_timestamp`, `location_revision`, `rider_online`, `eta_seconds`, `eta_quality`, `order_version`, and `observed_at`. A numeric SSE ID tracks the order version. GPS revisions are independent and recover through the latest authorized snapshot. Comment heartbeats leave both counters unchanged. Terminal snapshots omit live rider data and close the stream.
+
+Compose starts the outbox publisher alongside the API and dispatch worker. For host development from `backend/`, run `uv run --locked --env-file ../.env python -m app.realtime.publisher`. PostgreSQL retains events for replay. During a Redis outage the gateway periodically reconciles state, location writes continue, and the publisher retries. Configure the production proxy to disable SSE buffering and compression and set its idle timeout above the heartbeat interval. The API image gives existing requests five seconds to finish on shutdown before Uvicorn cancels remaining streams.
+
+ETA uses geodesic distance, a 1.25 road multiplier, 20 km/h, and 120 seconds of pickup handling by default. The estimate carries `eta_quality: "estimated"`. It becomes unavailable when the rider is offline and reaches zero at delivery. Configuration bounds and replay policies are documented in the [tracking specification](docs/SPEC.md#customer-tracking).
+
 ## Checks
 
 Run from `backend/`.
@@ -146,7 +169,8 @@ POSTGRES_DB=tomato_identity_test TOMATO_RUN_INTEGRATION=1 uv run --locked --env-
 - [x] Rider location ingestion and indexed, freshness-aware candidate selection
 - [x] Dispatch workers, capacity reservations, pending offers, and reassignment
 - [x] Atomic offer acceptance, rider fulfillment, capacity release, and PostgreSQL race coverage
-- [ ] SSE and ETA, AI support, simulator, bonuses, and frontend
+- [x] Authenticated SSE, outbox publication, reconnect recovery, and baseline ETA
+- [ ] AI support, simulator, bonuses, and frontend
 
 **Deployment information** Pending deployment phase. The API above runs locally.
 

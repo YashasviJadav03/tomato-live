@@ -124,3 +124,68 @@ The 100-rider, 300-order run completed all 300 assignments and deliveries in **4
 Both workers logged 300 offers and 82 no-candidate outcomes in total. The four slowest first offers took 10.27–10.39 seconds end to end. Their recorded candidate search times were 10.85–68.90 ms and their contention retry counts were 0–3. Existing queue scheduling, polling and capacity turnover therefore matter when reading the burst tail. Production dispatch latency remains to be measured on the evaluation deployment.
 
 A separate diagnostic run sampled PostgreSQL 184 times during the same 100-rider, 300-order scenario. Peaks were 12 API connections, one API lock waiter, four worker lock waiters, 33 due jobs, eight leased jobs and 34 future retries without a pending offer. An `EXPLAIN ANALYZE` of the capacity-aware candidate query used the rider-location GiST index and took 25.64 ms. Individual pool checkout durations were outside this measurement. The samples show queue backlog and lock contention during the burst under the existing 15-connection API ceiling. No retry or pool settings were changed.
+
+
+## Phase 5 realtime tracking
+
+### Reproduce with a dedicated Redis instance
+
+Run from the repository root. Initialize the ignored local environment and start Compose first. Create the benchmark database once.
+
+```powershell
+docker compose exec -T postgres createdb -U tomato_live -T template0 tomato_tracking_bench
+docker compose run --rm --no-deps -e POSTGRES_DB=tomato_tracking_bench migrate
+$trackingNetwork = docker inspect --format '{{range $name, $network := .NetworkSettings.Networks}}{{$name}}{{end}}' (docker compose ps -q redis)
+docker run -d --name tomato-phase5-redis --label tomato.exercise=phase5 --network $trackingNetwork -p 127.0.0.1:16385:6379 redis:7.4-alpine
+docker compose run --rm -d --no-deps --name tomato-5-api -p 127.0.0.1:18005:8000 -e POSTGRES_DB=tomato_tracking_bench -e REDIS_HOST=tomato-phase5-redis -e ENABLE_EVAL_ACTORS=true api
+docker compose run --rm -d --no-deps --name tomato-5-worker-a -e POSTGRES_DB=tomato_tracking_bench worker
+docker compose run --rm -d --no-deps --name tomato-5-worker-b -e POSTGRES_DB=tomato_tracking_bench worker
+docker compose run --rm -d --no-deps --name tomato-5-publisher -e POSTGRES_DB=tomato_tracking_bench -e REDIS_HOST=tomato-phase5-redis publisher
+cd backend
+$env:POSTGRES_DB = 'tomato_tracking_bench'
+$env:REDIS_PORT = '16385'
+$env:API_PORT = '18005'
+uv run --locked --env-file ../.env python -m app.cli.tracking_exercise smoke
+uv run --locked --env-file ../.env python -m app.cli.tracking_exercise outage
+uv run --locked --env-file ../.env python -m app.cli.tracking_exercise load
+uv run --locked --env-file ../.env python -m app.cli.tracking_exercise ingest
+Remove-Item Env:POSTGRES_DB,Env:REDIS_PORT,Env:API_PORT
+docker stop tomato-5-api tomato-5-worker-a tomato-5-worker-b tomato-5-publisher tomato-phase5-redis
+docker rm tomato-phase5-redis
+```
+
+For WSL2, use shell variable assignments for the Docker network and prefix the Python commands with `POSTGRES_DB=tomato_tracking_bench REDIS_PORT=16385 API_PORT=18005`. Wait for the isolated API to be ready before starting the exercises. The outage command checks the dedicated Redis container label, stops it, and starts it again in cleanup. Exercise cleanup removes only its own synthetic records.
+
+The workload opens 100 authenticated customer streams after dispatch has assigned the 100 orders. It schedules 600 GPS requests at 50 ms intervals, spreads pickup requests across that window, then delivers the orders. One extra short reconnect validates replay and the latest persisted location before delivery. GPS event latency measures the authoritative PostgreSQL write timestamp to observation of the complete SSE frame on the host. Status timing similarly starts at the persisted event timestamp. Both include database commit and transport time. HTTP ingestion latency measures the client request round trip, including any client connection wait. The `ingest` control sends the same paced GPS requests with no viewer streams or lifecycle requests. PostgreSQL sessions, Redis connections and outbox backlog are sampled during tracking. The workload checks the last location revision for every rider before delivery.
+
+
+### Ingestion comparison
+
+The matched control used the same paced authenticated GPS client, isolated PostgreSQL database and Docker host for Phase 4B (`925d81f`) and Phase 5. Neither API had customer streams during its control. A Phase 4B API image built from that commit listened on port 18008, and the Phase 5 API listened on 18005. Changing only `API_PORT` let the host exercise use identical requests and local connection limits.
+
+The first matched pair accepted all 600 pings per API. Phase 4B sustained **19.98 requests/s** with **357.52 ms** HTTP p99. Phase 5 sustained **19.72 requests/s** with **2,502.16 ms** HTTP p99. The throughput target held, with a longer tail on that Phase 5 run.
+
+An intermediate repeat ended with an HTTP transport disconnect. The final matched controls both completed all 600 requests over 30.01 seconds:
+
+| API under the paced ingestion control | Requests/s | HTTP p50 | HTTP p95 | HTTP p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Phase 4B | 19.99 | 30.48 ms | 77.62 ms | 100.99 ms |
+| Final Phase 5 | 20.00 | 24.73 ms | 77.78 ms | 108.44 ms |
+
+The final control held throughput and had similar tail latency. The earlier pair and the interrupted repeat show local run-to-run variability. These timings do not establish production latency.
+
+An earlier burst deliberately queued all 100 pickups together. It delivered all 200 status events and 100 terminal snapshots with long waits at the HTTP client. An intermediate staggered run still managed 11.75 GPS requests/s and reached 35.14 s ingestion p99. The final workload spreads pickups across the GPS window. The gateway bounds and dephases background reads inside the existing database pool, reuses its parameterized snapshot statement, and uses a fallback cadence closer to the five-second rider pings. GPS responses acknowledge the committed write before the bounded Redis wake-up task. The host-side client expires idle pooled connections before Uvicorn's keep-alive deadline.
+
+### Final live workload
+
+On December 22, 2026, two dispatch workers, one publisher, and one Compose API handled 100 riders and 100 concurrent authenticated streams. All 600 GPS requests were accepted in 30.00 seconds at 20.00 requests/s. Clients observed all 600 location revisions and 200 status events, including every terminal order. No revision duplicated or regressed, and zero streams disconnected unexpectedly. A separate reconnect replayed pickup and recovered the last GPS revision.
+
+| Latency in milliseconds | Samples | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| GPS HTTP round trip | 600 | 21.22 | 114.39 | 178.90 |
+| GPS write timestamp to observed SSE | 600 | 9.05 | 55.68 | 110.18 |
+| Durable event timestamp to observed status | 200 | 263.59 | 529.56 | 550.71 |
+
+Sampled peaks were 15 PostgreSQL connections for the API, eight for dispatch, and one for the publisher. Up to 10 API connections were observed in a non-idle PostgreSQL state. Redis had one Pub/Sub subscription and nine total connections including diagnostic clients. The maximum sampled outbox backlog was 15 events. The gateway keeps at most one coalesced wake-up per stream.
+
+The separate Redis restart smoke replayed pickup at version 7 and recovered location revision 4. It observed 535 seconds ETA on assignment, 236 after movement, 116 at pickup, and zero at delivery. The terminal stream closed during the outage. After Redis restarted the gateway resubscribed and the publisher drained the backlog.
