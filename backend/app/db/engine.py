@@ -9,6 +9,7 @@ def make_engine(
     *,
     poolclass: type[Pool] | None = None,
     worker_connections: int | None = None,
+    application_name: str | None = None,
 ) -> AsyncEngine:
     if worker_connections is not None:
         return create_async_engine(
@@ -21,12 +22,18 @@ def make_engine(
             connect_args={
                 "timeout": 5,
                 "server_settings": {
-                    "application_name": "tomato-dispatch",
+                    "application_name": application_name or "tomato-dispatch",
                     "lock_timeout": "2000",
                     "statement_timeout": "5000",
                 },
             },
         )
     return create_async_engine(
-        settings.database_url(), hide_parameters=True, pool_pre_ping=True, poolclass=poolclass
+        settings.database_url(),
+        hide_parameters=True,
+        pool_pre_ping=True,
+        poolclass=poolclass,
+        connect_args={"server_settings": {"application_name": application_name}}
+        if application_name is not None
+        else {},
     )

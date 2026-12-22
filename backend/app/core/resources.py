@@ -3,6 +3,8 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from redis.asyncio import Redis
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
@@ -16,17 +18,22 @@ class Resources:
     redis: Redis
 
 
+def make_redis(settings: Settings) -> Redis:
+    return Redis(
+        host=settings.redis_host,
+        port=settings.redis_port,
+        password=settings.redis_password.get_secret_value() if settings.redis_password else None,
+        socket_connect_timeout=2,
+        max_connections=32,
+        retry=Retry(NoBackoff(), 0),
+    )
+
+
 @asynccontextmanager
 async def open_resources(settings: Settings) -> AsyncIterator[Resources]:
-    engine = make_engine(settings)
+    engine = make_engine(settings, application_name="tomato-api")
     try:
-        redis = Redis(
-            host=settings.redis_host,
-            port=settings.redis_port,
-            password=settings.redis_password.get_secret_value()
-            if settings.redis_password
-            else None,
-        )
+        redis = make_redis(settings)
         try:
             yield Resources(engine, async_sessionmaker(engine, expire_on_commit=False), redis)
         finally:

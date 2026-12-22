@@ -10,10 +10,9 @@ from time import perf_counter
 from uuid import UUID
 
 from httpx import AsyncClient, Limits, Response
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.actors.models import Actor
 from app.cli.dispatch_http import (
     CENTER,
     go_ready,
@@ -24,6 +23,7 @@ from app.cli.dispatch_http import (
     require,
     send_acceptance,
 )
+from app.cli.exercise_data import remove_exercise_data
 from app.cli.fulfillment_exercise import delivery_smoke, fulfillment_load
 from app.core.config import Settings
 from app.db.engine import make_engine
@@ -33,12 +33,7 @@ from app.evaluation.schemas import EvaluationResponse
 from app.orders.models import (
     DispatchJob,
     Order,
-    OrderEvent,
-    OrderIdempotency,
-    OrderItem,
-    OrderStatusHistory,
 )
-from app.payments.models import PaymentEvent
 
 
 async def smoke(
@@ -293,29 +288,7 @@ async def main(mode: str) -> None:
             assert server_errors == 0
     finally:
         try:
-            if actor_ids:
-                async with sessions.begin() as session:
-                    owned = list(
-                        await session.scalars(
-                            select(Order.id)
-                            .where(Order.customer_id.in_(actor_ids))
-                            .order_by(Order.id)
-                            .with_for_update()
-                        )
-                    )
-                    for model in (
-                        DeliveryAssignment,
-                        RiderOffer,
-                        OrderEvent,
-                        OrderStatusHistory,
-                        OrderIdempotency,
-                        OrderItem,
-                        PaymentEvent,
-                        DispatchJob,
-                    ):
-                        await session.execute(delete(model).where(model.order_id.in_(owned)))
-                    await session.execute(delete(Order).where(Order.id.in_(owned)))
-                    await session.execute(delete(Actor).where(Actor.id.in_(actor_ids)))
+            await remove_exercise_data(sessions, actor_ids)
         finally:
             await engine.dispose()
 

@@ -38,11 +38,10 @@ async def parallel[T, R](items: Sequence[T], send: Callable[[T], Awaitable[R]]) 
     return [task.result() for task in tasks]
 
 
-async def prepare(
+async def place(
     client: AsyncClient,
     customer: IssuedActor,
     restaurant: IssuedActor,
-    secret: bytes,
 ) -> UUID:
     created = require(
         await client.post(
@@ -56,7 +55,10 @@ async def prepare(
         201,
         "Create order",
     )
-    order_id = UUID(created.json()["id"])
+    return UUID(created.json()["id"])
+
+
+async def pay(client: AsyncClient, order_id: UUID, secret: bytes) -> None:
     raw = json.dumps(
         {
             "id": uuid4().hex,
@@ -66,6 +68,7 @@ async def prepare(
     ).encode()
     stamp = str(int(time()))
     digest = hmac.digest(secret, stamp.encode() + b"." + raw, "sha256").hex()
+
     require(
         await client.post(
             "/api/payments/webhook",
@@ -77,6 +80,9 @@ async def prepare(
         200,
         "Pay order",
     )
+
+
+async def restaurant_accept(client: AsyncClient, restaurant: IssuedActor, order_id: UUID) -> None:
     require(
         await client.post(
             f"/api/orders/{order_id}/status", headers=auth(restaurant), json={"status": "ACCEPTED"}
@@ -84,6 +90,14 @@ async def prepare(
         200,
         "Accept order",
     )
+
+
+async def prepare(
+    client: AsyncClient, customer: IssuedActor, restaurant: IssuedActor, secret: bytes
+) -> UUID:
+    order_id = await place(client, customer, restaurant)
+    await pay(client, order_id, secret)
+    await restaurant_accept(client, restaurant, order_id)
     return order_id
 
 

@@ -9,6 +9,7 @@ x-backend: &backend
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     REDIS_HOST: redis
     REDIS_PORT: "6379"
+    REALTIME_PUBLISH_TIMEOUT_SECONDS: ${REALTIME_PUBLISH_TIMEOUT_SECONDS:-0.25}
     READINESS_TIMEOUT_SECONDS: ${READINESS_TIMEOUT_SECONDS:-2}
     CORS_ORIGINS: ${CORS_ORIGINS:-[]}
   networks: [tomato]
@@ -65,6 +66,15 @@ services:
       EVAL_MAX_RESTAURANTS: ${EVAL_MAX_RESTAURANTS:-100}
       EVAL_MAX_CUSTOMERS: ${EVAL_MAX_CUSTOMERS:-1000}
       EVAL_MAX_CAPACITY: ${EVAL_MAX_CAPACITY:-20}
+      TRACKING_RECONCILE_SECONDS: ${TRACKING_RECONCILE_SECONDS:-4}
+      TRACKING_HEARTBEAT_SECONDS: ${TRACKING_HEARTBEAT_SECONDS:-15}
+      TRACKING_SEND_TIMEOUT_SECONDS: ${TRACKING_SEND_TIMEOUT_SECONDS:-5}
+      TRACKING_MAX_STREAMS: ${TRACKING_MAX_STREAMS:-256}
+      TRACKING_READ_CONCURRENCY: ${TRACKING_READ_CONCURRENCY:-4}
+      TRACKING_REPLAY_LIMIT: ${TRACKING_REPLAY_LIMIT:-100}
+      TRACKING_SPEED_KMH: ${TRACKING_SPEED_KMH:-20}
+      TRACKING_ROAD_MULTIPLIER: ${TRACKING_ROAD_MULTIPLIER:-1.25}
+      TRACKING_PICKUP_SECONDS: ${TRACKING_PICKUP_SECONDS:-120}
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:
@@ -95,6 +105,20 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
     stop_grace_period: 60s
+
+  publisher:
+    <<: *backend
+    command: ["python", "-m", "app.realtime.publisher"]
+    environment:
+      <<: *backend-environment
+      OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-32}
+      OUTBOX_IDLE_SECONDS: ${OUTBOX_IDLE_SECONDS:-0.25}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+    restart: unless-stopped
 
 networks:
   tomato:

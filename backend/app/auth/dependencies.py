@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from app.actors.models import Actor, ActorRole
 from app.api.dependencies import AppResources
 from app.auth.passwords import PasswordVerifier
-from app.auth.security import TokenSigner
+from app.auth.security import TokenClaims, TokenSigner
 from app.core.errors import PublicError
 
 _bearer = HTTPBearer(auto_error=False, scheme_name="BearerAuth", bearerFormat="JWT")
@@ -32,18 +32,22 @@ def authentication_error(code: str, message: str) -> PublicError:
     return PublicError(401, code, message, headers={"WWW-Authenticate": "Bearer"})
 
 
-async def get_current_actor(
-    resources: AppResources,
+async def get_verified_claims(
     tokens: AppTokens,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-) -> Actor:
+) -> TokenClaims:
     if credentials is None:
         raise authentication_error("AUTHENTICATION_REQUIRED", "Bearer authentication required")
     try:
-        claims = tokens.verify(credentials.credentials)
+        return tokens.verify(credentials.credentials)
     except (InvalidTokenError, ValidationError):
         raise authentication_error("INVALID_TOKEN", "Invalid access token") from None
 
+
+VerifiedClaims = Annotated[TokenClaims, Depends(get_verified_claims)]
+
+
+async def get_current_actor(resources: AppResources, claims: VerifiedClaims) -> Actor:
     async with resources.sessions() as session:
         actor = await session.get(Actor, claims.sub)
     if actor is None or not actor.is_active or actor.role != claims.role:
