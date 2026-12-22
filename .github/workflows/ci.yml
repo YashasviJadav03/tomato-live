@@ -78,6 +78,12 @@ jobs:
           uv run --locked alembic upgrade head
           uv run --locked alembic check
           uv run --locked pytest -m integration
+      - name: Verify migration drift with the Compose image extensions
+        env:
+          POSTGRES_DB: tomato_live
+        run: |
+          uv run --locked alembic upgrade head
+          uv run --locked alembic check
       - name: Stop test services
         if: ${{ always() && env.POSTGRES_PASSWORD != '' }}
         working-directory: .

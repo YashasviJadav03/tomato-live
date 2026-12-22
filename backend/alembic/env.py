@@ -1,6 +1,7 @@
 import asyncio
 
 from alembic.runtime.environment import NameFilterParentNames, NameFilterType
+from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.pool import NullPool
 
@@ -12,16 +13,31 @@ from app.db.engine import make_engine
 from app.payments.models import PaymentEvent
 
 
-def include_name(name: str | None, type_: NameFilterType, parents: NameFilterParentNames) -> bool:
-    # PostGIS owns this table. Autogeneration must never propose dropping it.
-    return type_ != "table" or name != "spatial_ref_sys"
-
-
 def run_migrations(connection: Connection) -> None:
-    context.configure(
-        connection=connection, target_metadata=PaymentEvent.metadata, include_name=include_name
-    )
-    with context.begin_transaction():
+    # Keep the catalog read and Alembic operations inside an explicitly committed transaction.
+    with connection.begin():
+        extension_tables: set[str] = set(
+            connection.execute(
+                text(
+                    "SELECT relation.relname FROM pg_catalog.pg_depend AS dependency "
+                    "JOIN pg_catalog.pg_class AS relation ON relation.oid = dependency.objid "
+                    "WHERE dependency.classid = 'pg_catalog.pg_class'::regclass "
+                    "AND dependency.refclassid = 'pg_catalog.pg_extension'::regclass "
+                    "AND dependency.deptype = 'e' AND relation.relkind IN ('r', 'p', 'f') "
+                    "AND pg_catalog.pg_table_is_visible(relation.oid)"
+                )
+            ).scalars()
+        )
+
+        def include_name(
+            name: str | None, type_: NameFilterType, parents: NameFilterParentNames
+        ) -> bool:
+            # The extension manages its own tables. Unmodeled application tables still report drift.
+            return type_ != "table" or name not in extension_tables
+
+        context.configure(
+            connection=connection, target_metadata=PaymentEvent.metadata, include_name=include_name
+        )
         context.run_migrations()
 
 
