@@ -17,3 +17,7 @@ The project owner supplied the Phase 2 brief and authorized publishing each veri
 ## December 21, 2026 — Phase 3
 
 Codex implemented and verified the location migration, ingest and candidate queries, tests, synthetic workload and measurements, CI changes, and documentation. The project owner supplied the phase requirements. No human-run measurements, live customer locations, or external deployment were recorded.
+
+## December 22, 2026 — Phase 4A
+
+Codex implemented the offer and assignment persistence, fenced PostgreSQL worker, capacity and expiry policies, rider offer API, concurrency tests, local smoke and benchmark, CI changes, and documentation. The owner supplied the phase requirements. No human-run benchmark, public acceptance implementation, or external deployment was recorded.

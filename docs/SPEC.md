@@ -156,6 +156,20 @@ The HTTP 200 body includes `rider_id`, `accepted`, `last_seen_at`, and `revision
 
 Candidates require `last_seen_at > statement_timestamp() - interval '60 seconds'`. At exactly 60 seconds, riders are offline. Candidate selection is internal and respects active rider accounts, distance from the restaurant pickup, exclusions, and an exact-distance sort with UUID tie breaking.
 
+## Dispatch offer policy
+
+`GET /api/riders/{id}/offers` returns HTTP 200 for the authenticated active rider matching the path.
+
+```json
+{"offers":[{"offer_id":"<uuid>","order_id":"<uuid>"}]}
+```
+
+The array is empty when there are no pending offers valid at PostgreSQL statement time. Entries sort by creation time and offer UUID. Missing or invalid authentication returns 401, other roles return 403, and another rider's path returns 404.
+
+Offers reserve one slot for exactly 30 seconds. At expiry they stop counting toward capacity and vanish from reads even if their stored state is still PENDING. The worker explicitly resolves an expired row before issuing a replacement. It prefers never-tried eligible riders before making another offer to a previously tried rider. A resolved rider can be reconsidered after a 10-second default cooldown. Existing offers remain visible during their window to active owners even if location freshness subsequently drops. Phase 4B must revalidate freshness, activity, ownership, capacity and expiration under lock before accepting.
+
+An unavailable rider pool reschedules the READY order with bounded jittered backoff. Jobs remain recoverable. Signed payment and READY are still required. Public offer acceptance, pickup and delivery remain Phase 4B work.
+
 ## Mandatory scope
 
 ### M1. Authentication and authorization

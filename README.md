@@ -1,6 +1,6 @@
 # Tomato Live
 
-Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 3 adds authenticated current rider locations, a strict freshness cutoff, and internal PostGIS candidate selection. The [specification](docs/SPEC.md) records the external contract and remaining scope.
+Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 4A adds a concurrent PostgreSQL dispatch worker, capacity reservations, and timed rider offers. The [specification](docs/SPEC.md) records the external contract and remaining scope.
 
 ## Stack
 
@@ -79,11 +79,17 @@ uv run --locked python -m app.cli.local_env
 uv run --locked --env-file ../.env python -m app.cli.order_smoke
 ```
 
-The smoke test creates a new order each time and verifies the persisted pending job. It prints statuses and the order ID. The initializer generates a separate `PAYMENT_WEBHOOK_SECRET` for local development. Recreate the API after adding or changing it. Configure the exact evaluator-provided secret in the evaluation environment. `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` defaults to 300 seconds in either direction.
+The smoke test creates a new order each time and verifies exactly one recoverable dispatch job. It prints statuses and the order ID. The initializer generates a separate `PAYMENT_WEBHOOK_SECRET` for local development. Recreate the API after adding or changing it. Configure the exact evaluator-provided secret in the evaluation environment. `PAYMENT_WEBHOOK_TOLERANCE_SECONDS` defaults to 300 seconds in either direction.
 
 ## Rider location
 
 An authenticated rider posts their own `{"lat":23.0225,"lng":72.5714}` to `/api/riders/{id}/location`. An optional ISO 8601 `recorded_at` with an explicit timezone enables device-order checks. See the [location contract](docs/SPEC.md#rider-location) and [local benchmark commands and results](docs/PERFORMANCE.md).
+
+## Dispatch worker and rider offers
+
+Compose starts a dedicated worker after migrations succeed. Run additional instances with `docker compose up -d --scale worker=2`. Use `docker compose logs -f worker` to see claim, recovery, search latency, capacity contention and offer outcomes. For host development from `backend/`, run `uv run --locked --env-file ../.env python -m app.dispatch.worker`.
+
+Worker settings are listed in `.env.example`. The default process has four concurrent database slots, claims up to four at once, and polls every 250 ms when idle. Jobs lease for 20 seconds. Pending offers expire after 30 seconds. See the [dispatch contract](docs/SPEC.md#dispatch-offer-policy) and [isolated worker smoke and workload](docs/PERFORMANCE.md#phase-4a-dispatch).
 
 ## Checks
 
@@ -130,7 +136,8 @@ POSTGRES_DB=tomato_identity_test TOMATO_RUN_INTEGRATION=1 uv run --locked --env-
 - [x] Identity, password authentication, bearer authorization helpers, and evaluation actors
 - [x] Orders, transactional idempotency, signed mock payments, and READY enqueueing
 - [x] Rider location ingestion and indexed, freshness-aware candidate selection
-- [ ] Dispatch, SSE and ETA, AI support, simulator, bonuses, and frontend
+- [x] Dispatch workers, capacity reservations, pending offers, and reassignment
+- [ ] Offer acceptance, rider fulfillment, SSE and ETA, AI support, simulator, bonuses, and frontend
 
 **Deployment information** Pending deployment phase. The API above runs locally.
 

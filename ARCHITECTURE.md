@@ -11,12 +11,12 @@ flowchart LR
     API --> Cache[("Redis")]
     Migration["Alembic one-shot migration"] --> DB
     API -- "Orders, payments, jobs, outbox" --> DB
-    Worker["Planned dispatch and outbox worker"] -. "claim, offer, retry, publish" .-> DB
+    Worker["Dispatch worker"] -- "claim, offer, retry" --> DB
     Worker -. "planned Pub/Sub fan-out" .-> Cache
     API -. "planned authenticated SSE and support" .-> Client
 ```
 
-The modular monolith keeps HTTP adaptation, domain rules and database transactions within one backend. Identity, evaluation, orders, and payments are implemented modules. Rider location and indexed candidate selection are implemented. Dispatch processing, tracking, and support are planned modules. Routes validate and authorize. Application services own domain rules and transaction boundaries. The worker shares settings and transaction logic and runs as a separate process with its own lifecycle. HTTP handlers record READY and enqueue work within the same transaction.
+The modular monolith keeps HTTP adaptation, domain rules and database transactions within one backend. Identity, evaluation, orders, and payments are implemented modules. Rider location, indexed candidate selection and concurrent dispatch offers are implemented. Offer acceptance, tracking and support are planned modules. Routes validate and authorize. Application services own domain rules and transaction boundaries. The worker shares settings and transaction logic and runs as a separate process with its own lifecycle. HTTP handlers record READY and enqueue work within the same transaction.
 
 ## Implemented foundation
 
@@ -96,7 +96,7 @@ The order version increases for each committed payment or lifecycle change. Stat
 | Records | Relationships and constraints |
 | --- | --- |
 | Assignment ownership | Rider assignments reference rider actors and orders. |
-| Offers and assignments | Each offer references an order and a rider. Partial unique constraints protect one active assignment and one pending offer per order. |
+| Offer acceptance | The acceptance transaction will convert a current offer reservation to an assignment. |
 | Tracking history | Future SSE gateway consumes the outbox and supports persisted event recovery. |
 
 ## Order lifecycle
@@ -116,13 +116,57 @@ stateDiagram-v2
 
 Payment remains separate from fulfillment. A paid cancellation or late payment on a cancelled order requires refund review and preserves the terminal lifecycle. See the [transition table](docs/SPEC.md#order-creation-lifecycle-and-payment).
 
-## Planned dispatch transaction and recovery
+## Dispatch transactions
 
-1. Write READY, audit and queue records atomically. A worker claims due jobs in a short transaction using `FOR UPDATE SKIP LOCKED`, ordered by priority, due time and stable ID. Commit a lease and generation token before selecting candidates.
-2. Query PostGIS for the nearest fresh candidates and use deterministic tie-breaking. Inside the write transaction lock order, job, rider rows by stable ID, then dependent offers and assignments. Recheck lease generation and expiry, order status, rider freshness and available capacity under lock. Queue claims hold job locks only and release them before acquiring order locks.
-3. Reserve one capacity slot per pending offer. Count active assignments plus pending reservations under the rider lock across all capacity-changing paths. Allow one pending offer per order. Offer acceptance converts a live reservation into an assignment in one transaction. A partial unique index provides the final guard against two active assignments.
-4. Compare database wall-clock time after locks are acquired. PostgreSQL transaction-start time would preserve a stale view of expiry while waiting on a lock. After 30 seconds, expire the offer and release its reservation atomically, then schedule a different eligible rider when available. Prefer refreshing candidates before retrying after the candidate set is exhausted.
-5. If a worker crashes after claiming a job, reclaim it after the lease expires. A generation check prevents an old worker from committing after reclamation. Couple offer creation and job rescheduling to one commit. Use bounded backoff, due-time indexes and age-based prioritization. Any wakeup signal is an optimization over periodic due-job polling.
+The mutation hierarchy is **order → dispatch job → one rider profile → offer → assignment**. Claiming is a separate job-only transaction that commits before processing. Order mutations and future acceptance share the order lock. The rider lock uses NO KEY UPDATE, which serializes other capacity writers while allowing key-share FK checks from location ingestion. A failed candidate recheck releases its lock at the end of that transaction before trying another rider.
+
+```mermaid
+sequenceDiagram
+    participant API
+    participant DB as PostgreSQL
+    participant Worker
+    API->>DB: Commit READY and one pending job
+    Worker->>DB: Claim due rows with SKIP LOCKED and commit unique tokens
+    Worker->>DB: Lock order then job and validate lease
+    Worker->>DB: Rank fresh in-radius candidates with capacity before LIMIT
+    Worker->>DB: Lock rider and recheck occupancy in a new SQL statement
+    Worker->>DB: Write offer and outbox event, fence job update, commit
+```
+
+Active or picked-up assignments plus pending offers with expiry strictly later than database time consume slots. The advisory lookup correlates both counts to the candidate before LIMIT. After the rider lock, a fresh READ COMMITTED statement checks occupancy, role, activity, freshness and proximity. The order and job locks protect current state and claim ownership. A contender waits briefly for the nearest rider and rechecks. If that candidate became ineligible, a new transaction tries the next ranked rider. The limit on contention retries bounds time and lock exposure. [PostgreSQL row locks and SKIP LOCKED](https://www.postgresql.org/docs/16/sql-select.html#SQL-FOR-UPDATE-SHARE)
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING
+    PENDING --> LEASED: Due claim with a unique token
+    LEASED --> LEASED: Expired lease reclaimed with a different token
+    LEASED --> PENDING: Offer deadline or retry time
+    LEASED --> DONE: Order no longer needs an offer
+```
+
+A claim's unique token fences reacquisition even by the same process. The worker checks database wall-clock time after locks and again in the final job update after flushing business writes. If the update cannot match the current unexpired claim, all business writes roll back. A crash before processing or during a transaction leaves a lease that another worker can reclaim. Database failures emit a sanitized exception type and schedule a retry with capped backoff. A failed retry update leaves the lease recoverable. The worker does not enter FAILED automatically. Operators can review repeated failure logs and `last_failure_code` before making a job due again.
+
+```mermaid
+flowchart LR
+    A["Pending offer"] --> B["Invalid at database expiry"]
+    B --> C["Worker resolves expired row and records event"]
+    C --> D["Same job becomes due"]
+    D --> E["Try next eligible rider"]
+    E --> F["New reservation"]
+    E --> G["Backoff and retry if no candidate"]
+```
+
+Offer expiry and the job's immediate reschedule commit together. The next claim can create a replacement. This avoids holding more than one rider lock and preserves recoverability across a crash between transactions. No-candidate polls use the configured base delay with up to a fourfold backoff and jitter. They produce no durable event per poll. Offer creation, expiration and revocation append outbox records by advancing the locked order's version. The status-history version can consequently skip dispatch or payment versions.
+
+The worker uses its own pool with four default connections and no overflow. Batch size is capped by live worker concurrency, so claimed jobs begin without waiting in a local backlog. The worker has bounded connection, lock and statement waits. The API pool and authentication path are unchanged.
+
+
+### Invariant checks
+
+- A partial unique index permits one stored PENDING offer per order. Separate constraints permit one live assignment per order and one assignment per accepted offer, whose IDs must match the offer's order and rider.
+- The order lock serializes reservation creation with assignment checks. Phase 4B will convert the offer to an assignment under that same lock. The rider profile lock serializes capacity-changing actions across orders. Valid reservations plus active assignments must fit the profile capacity.
+- Only fresh, active riders within range and READY, paid, unassigned orders can receive offers. A pending row past expiry is invisible to GET and consumes no capacity. The assignment boundary must reuse the strict expiry check.
+- The fenced transaction commits offer, outbox and queue changes together. A stale claim or a failed write leaves no orphan. Expired claims can be recovered, and an empty candidate set keeps the order queued. The READY API retains its original enqueue-only behavior.
 
 ## Current rider location
 
