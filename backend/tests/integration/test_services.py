@@ -1,8 +1,11 @@
 import os
+from pathlib import Path
 from typing import cast
 from uuid import uuid4
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
@@ -19,8 +22,16 @@ pytestmark = [
 ]
 
 
+@pytest.fixture
+def expected_migration_heads() -> set[str]:
+    config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+    heads = set(ScriptDirectory.from_config(config).get_heads())
+    assert heads, "Alembic must define at least one migration head"
+    return heads
+
+
 @pytest.mark.asyncio
-async def test_real_readiness_postgis_and_migration() -> None:
+async def test_real_readiness_postgis_and_migration(expected_migration_heads: set[str]) -> None:
     app = create_app()
     async with app.router.lifespan_context(app):
         async with AsyncClient(
@@ -39,9 +50,9 @@ async def test_real_readiness_postgis_and_migration() -> None:
             distance = await session.scalar(
                 text("SELECT ST_Distance('POINT(0 0)'::geography, 'POINT(0 0)'::geography)")
             )
-            revision = await session.scalar(text("SELECT version_num FROM alembic_version"))
+            revisions = set(await session.scalars(text("SELECT version_num FROM alembic_version")))
         assert distance == 0
-        assert revision == "0006_assignment_lookup"
+        assert revisions == expected_migration_heads
 
 
 @pytest.mark.asyncio
