@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -23,6 +24,7 @@ from app.locations.router import router as locations_router
 from app.orders.router import router as orders_router
 from app.payments.router import router as payments_router
 from app.realtime.hub import Hub
+from app.support.router import router as support_router
 from app.tracking.router import router as tracking_router
 
 
@@ -39,6 +41,7 @@ def create_app(
         async with open_resources(config) as resources:
             app.state.password_verifier = await PasswordVerifier.create()
             app.state.resources = resources
+            app.state.support_slots = asyncio.Semaphore(config.support_concurrency)
             hub = Hub(resources.redis, config, app_logger)
             app.state.tracking_hub = hub
             try:
@@ -65,6 +68,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(orders_router)
     app.include_router(tracking_router)
+    app.include_router(support_router)
     app.include_router(locations_router)
     app.include_router(offers_router)
     app.include_router(dispatch_admin_router)

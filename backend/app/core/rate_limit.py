@@ -48,6 +48,8 @@ AUTH_CATEGORIES = {
     ("GET", "/api/riders/{id}/route"): "read",
     ("GET", "/api/auth/me"): "read",
     ("GET", "/api/admin/dispatch/pressure"): "read",
+    ("GET", "/api/admin/orders/{id}/delay"): "read",
+    ("POST", "/api/support/ask"): "support",
 }
 
 
@@ -79,6 +81,7 @@ def quota(settings: Settings, category: str) -> int:
         "login": settings.rate_limit_login,
         "eval": settings.rate_limit_eval,
         "payment": settings.rate_limit_payment,
+        "support": settings.rate_limit_support,
     }[category]
 
 
@@ -127,6 +130,8 @@ async def enforce(
                 headers={"Retry-After": "1"},
             ) from None
         return
+    if category == "support" and not wait:
+        request.state.support_provider_permitted = True
     if wait:
         raise PublicError(
             429,

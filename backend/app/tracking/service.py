@@ -4,7 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 from geoalchemy2 import Geometry
-from sqlalchemy import Select, and_, bindparam, cast, func, select
+from sqlalchemy import Select, and_, bindparam, cast, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -55,7 +55,9 @@ def public_change(
     )
 
 
-def snapshot_query() -> Select[
+def snapshot_query(
+    *, allow_inactive_customer: bool = False
+) -> Select[
     tuple[
         Order,
         DeliveryAssignment,
@@ -126,13 +128,14 @@ def snapshot_query() -> Select[
         .where(
             Order.id == bindparam("order_id"),
             Actor.id == bindparam("customer_id"),
-            Actor.is_active,
+            true() if allow_inactive_customer else Actor.is_active,
             Actor.role == ActorRole.CUSTOMER,
         )
     )
 
 
 SNAPSHOT_QUERY = snapshot_query()
+ADMIN_SNAPSHOT_QUERY = snapshot_query(allow_inactive_customer=True)
 
 
 async def read_update(
@@ -143,87 +146,98 @@ async def read_update(
     after: int | None,
 ) -> TrackingUpdate | None:
     async with sessions() as session:
-        row = (
-            await session.execute(
-                SNAPSHOT_QUERY, {"order_id": order_id, "customer_id": customer_id}
-            )
-        ).one_or_none()
-        if row is None:
-            return None
-        (
-            order,
-            assigned,
-            seen,
-            revision,
-            lat,
-            lng,
-            pickup_lat,
-            pickup_lng,
-            destination_lat,
-            destination_lng,
-            now,
-            assignment_count,
-        ) = row._tuple()
-        tracked = (
-            assigned is not None
-            and assigned.state in ACTIVE_ASSIGNMENTS
-            and order.status in {OrderStatus.READY, OrderStatus.PICKED_UP}
+        return await read_session_update(session, settings, order_id, customer_id, after)
+
+
+async def read_session_update(
+    session: AsyncSession,
+    settings: Settings,
+    order_id: UUID,
+    customer_id: UUID,
+    after: int | None,
+    *,
+    allow_inactive_customer: bool = False,
+) -> TrackingUpdate | None:
+    row = (
+        await session.execute(
+            ADMIN_SNAPSHOT_QUERY if allow_inactive_customer else SNAPSHOT_QUERY,
+            {"order_id": order_id, "customer_id": customer_id},
         )
-        online = seen is not None and seen > now - FRESH_FOR
-        location = Coordinates(lat=lat, lng=lng) if tracked and online else None
-        eta = estimate_eta(
-            settings,
-            order.status,
-            location,
-            Coordinates(lat=pickup_lat, lng=pickup_lng),
-            Coordinates(lat=destination_lat, lng=destination_lng),
-        )
-        if (
-            settings.enable_route_batching
-            and tracked
-            and location is not None
-            and assignment_count == 2
-        ):
-            route = await read_route(session, settings, assigned.rider_id, pair_only=True)
-            if route.classification == "BATCHED":
-                eta = route.eta_seconds.get(order.id, eta)
-        snapshot = TrackingSnapshot(
-            order_id=order.id,
-            status=order.status,
-            assignment_state=assigned.state if assigned is not None else None,
-            rider_id=assigned.rider_id if tracked else None,
-            location=location,
-            location_timestamp=seen if tracked else None,
-            location_revision=revision if tracked else None,
-            rider_online=online if tracked else None,
-            eta_seconds=eta,
-            eta_quality=(
-                "complete"
-                if order.status is OrderStatus.DELIVERED
-                else "estimated"
-                if eta is not None
-                else "unavailable"
-            ),
-            order_version=order.version,
-            observed_at=now,
-        )
-        reset = (
-            after is not None and not 0 <= order.version - after <= settings.tracking_replay_limit
-        )
-        changes: list[tuple[Literal["status", "assignment"], TrackingChange]] = []
-        if after is not None and not reset and after < order.version:
-            # The snapshot's version caps reads even if another transaction commits now.
-            events = (
-                await session.scalars(
-                    select(OrderEvent)
-                    .where(
-                        OrderEvent.order_id == order_id,
-                        OrderEvent.version > after,
-                        OrderEvent.version <= order.version,
-                    )
-                    .order_by(OrderEvent.version)
-                    .limit(settings.tracking_replay_limit)
+    ).one_or_none()
+    if row is None:
+        return None
+    (
+        order,
+        assigned,
+        seen,
+        revision,
+        lat,
+        lng,
+        pickup_lat,
+        pickup_lng,
+        destination_lat,
+        destination_lng,
+        now,
+        assignment_count,
+    ) = row._tuple()
+    tracked = (
+        assigned is not None
+        and assigned.state in ACTIVE_ASSIGNMENTS
+        and order.status in {OrderStatus.READY, OrderStatus.PICKED_UP}
+    )
+    online = seen is not None and seen > now - FRESH_FOR
+    location = Coordinates(lat=lat, lng=lng) if tracked and online else None
+    eta = estimate_eta(
+        settings,
+        order.status,
+        location,
+        Coordinates(lat=pickup_lat, lng=pickup_lng),
+        Coordinates(lat=destination_lat, lng=destination_lng),
+    )
+    if (
+        settings.enable_route_batching
+        and tracked
+        and location is not None
+        and assignment_count == 2
+    ):
+        route = await read_route(session, settings, assigned.rider_id, pair_only=True)
+        if route.classification == "BATCHED":
+            eta = route.eta_seconds.get(order.id, eta)
+    snapshot = TrackingSnapshot(
+        order_id=order.id,
+        status=order.status,
+        assignment_state=assigned.state if assigned is not None else None,
+        rider_id=assigned.rider_id if tracked else None,
+        location=location,
+        location_timestamp=seen if tracked else None,
+        location_revision=revision if tracked else None,
+        rider_online=online if tracked else None,
+        eta_seconds=eta,
+        eta_quality=(
+            "complete"
+            if order.status is OrderStatus.DELIVERED
+            else "estimated"
+            if eta is not None
+            else "unavailable"
+        ),
+        order_version=order.version,
+        observed_at=now,
+    )
+    reset = after is not None and not 0 <= order.version - after <= settings.tracking_replay_limit
+    changes: list[tuple[Literal["status", "assignment"], TrackingChange]] = []
+    if after is not None and not reset and after < order.version:
+        # The snapshot's version caps reads even if another transaction commits now.
+        events = (
+            await session.scalars(
+                select(OrderEvent)
+                .where(
+                    OrderEvent.order_id == order_id,
+                    OrderEvent.version > after,
+                    OrderEvent.version <= order.version,
                 )
-            ).all()
-            changes = [change for event in events if (change := public_change(event)) is not None]
+                .order_by(OrderEvent.version)
+                .limit(settings.tracking_replay_limit)
+            )
+        ).all()
+        changes = [change for event in events if (change := public_change(event)) is not None]
     return TrackingUpdate(snapshot, changes, reset)

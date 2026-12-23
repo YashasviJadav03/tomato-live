@@ -1,4 +1,4 @@
-from typing import Self
+from typing import Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator
@@ -48,6 +48,15 @@ class Settings(BaseSettings):
     rate_limit_track: int = Field(default=60, ge=1, le=100000)
     rate_limit_login: int = Field(default=10, ge=1, le=100000)
     rate_limit_eval: int = Field(default=20, ge=1, le=100000)
+    rate_limit_support: int = Field(default=10, ge=1, le=1000)
+    support_provider: Literal["disabled", "openai_compatible"] = "disabled"
+    support_model: str = "llama-3.3-70b-versatile"
+    support_api_key: SecretStr | None = None
+    support_base_url: str = "https://api.groq.com/openai/v1"
+    support_timeout_seconds: float = Field(default=8, gt=0, le=30)
+    support_max_tool_calls: int = Field(default=5, ge=1, le=10)
+    support_concurrency: int = Field(default=2, ge=1, le=16)
+    support_dispatch_delay_seconds: int = Field(default=120, ge=30, le=3600)
     rate_limit_payment: int = Field(default=6000, ge=1, le=100000)
     enable_surge_dispatch: bool = True
     surge_max_radius_meters: float = Field(default=10000, gt=0, le=100000)
