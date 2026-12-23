@@ -324,3 +324,24 @@ Token bucket defaults below are burst capacity and refill per 60 seconds, not a 
 | Payment webhook | 6000 | Trusted peer source |
 
 HTTP 429 uses existing error envelope with RATE_LIMIT_EXCEEDED and integer Retry-After seconds. Redis failures time out within the default 150 ms limiter budget: authenticated core endpoints and webhook fail open, login and provisioning return 503 RATE_LIMIT_UNAVAILABLE with Retry-After. HMAC and replay checks remain authoritative. The default Docker server disables forwarding-header processing; no application code trusts arbitrary X-Forwarded-For. Behind a proxy, configure only known trusted proxies and strip spoofed headers upstream. Health, docs and individual SSE events are exempt.
+
+## Phase 7 support contracts
+
+POST /api/support/ask (customer only) and GET /api/admin/orders/{id}/delay
+(admin only) implement M7. The documented response names and tool names are
+project decisions, not evaluator-specified details. Request schema: optional
+order_id UUID, question (message alias) with 1–512 characters, nonblank,
+no extra fields. A single identifiable UUID or unique active owned order may be
+resolved; conflicting/multiple/no matches require clarification. Explicit
+unowned or missing order returns concealed 404. No additional customer key.
+
+The response mode is llm_tools only after successful provider tool invocation
+and intent parsing, deterministic_fallback otherwise, or clarification with
+grounded=false and nullable order fields. Safe snapshot evidence includes
+order status/payment, assignment/freshness, ETA quality, observed time, stage
+duration, expired/pending offers, dispatch attempts and measured local pressure.
+The admin path shares the classification without exposing coordinates.
+No tool can mutate application state. No provider access without successful
+Redis quota debit; failure of Redis preserves deterministic answers.
+The default provider is disabled. See README and architecture for configuration,
+grounding contract, thresholds and limitations.

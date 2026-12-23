@@ -42,6 +42,8 @@ async def test_limiter_failure_policies_and_429(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(rate_limit, "consume", outage)
     await enforce(request, "location", actor_id=uuid4())
     await enforce(request, "payment")
+    await enforce(request, "support", actor_id=uuid4())
+    assert not getattr(request.state, "support_provider_permitted", False)
     for category in ("login", "eval"):
         with pytest.raises(PublicError) as error:
             await enforce(request, category)
@@ -55,3 +57,10 @@ async def test_limiter_failure_policies_and_429(monkeypatch: pytest.MonkeyPatch)
         await enforce(request, "location", actor_id=uuid4())
     assert error.value.status_code == 429
     assert cast(dict[str, str], error.value.headers)["Retry-After"] == "2"
+
+    async def allowed(*args: object) -> int:
+        return 0
+
+    monkeypatch.setattr(rate_limit, "consume", allowed)
+    await enforce(request, "support", actor_id=uuid4())
+    assert request.state.support_provider_permitted is True

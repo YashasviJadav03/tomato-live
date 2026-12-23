@@ -162,6 +162,7 @@ async def scenario() -> AsyncIterator[Scenario]:
             "jwt_secret": SecretStr(token_urlsafe(40)),
             "payment_webhook_secret": SecretStr(secret),
             "enable_eval_actors": True,
+            "support_provider": "disabled",
             "tracking_reconcile_seconds": 0.5,
             "tracking_heartbeat_seconds": 0.25,
             "tracking_replay_limit": 16,
@@ -652,11 +653,30 @@ async def test_bonus_batching_http_and_private_eta(scenario: Scenario) -> None:
         assert str(second) not in str(changed.data)
         assert "stops" not in changed.data
         assert changed.data["eta_seconds"] == route["eta_seconds"][str(first)]
+        support = await client.post(
+            "/api/support/ask",
+            headers=auth(first_owner),
+            json={"order_id": str(first), "question": "What is the ETA?"},
+        )
+        assert support.status_code == 200
+        assert support.json()["eta_seconds"] == changed.data["eta_seconds"]
+        assert str(second) not in support.text
+        assert support.json()["delay_reason"] == "AWAITING_PICKUP"
+
     await set_rider_status(client, rider, first, OrderStatus.PICKED_UP)
     await set_rider_status(client, rider, first, OrderStatus.DELIVERED)
     remaining = (await client.get(route_path, headers=auth(rider))).json()
     assert remaining["active_assignment_count"] == 1
     assert all(stop["order_id"] == str(second) for stop in remaining["stops"])
+    support = await client.post(
+        "/api/support/ask",
+        headers=auth(first_owner),
+        json={"order_id": str(first), "question": "Where is my order?"},
+    )
+    assert support.status_code == 200
+    assert support.json()["status"] == "DELIVERED"
+    assert support.json()["eta_seconds"] == 0
+
     print("HTTP estimated batch route:", route)
 
 

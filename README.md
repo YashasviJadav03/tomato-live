@@ -183,3 +183,52 @@ See [architecture](ARCHITECTURE.md), [specification](docs/SPEC.md), [phase statu
 - **Distributed quotas:** Redis token buckets by verified actor or trusted peer source, with HTTP 429 and Retry-After. Health and documentation are exempt.
 
 All three flags default to enabled. See [.env.example](.env.example), [specification](docs/SPEC.md#phase-6-bonus-contracts), and [performance verification](docs/PERFORMANCE.md#phase-6-bonuses). Phase 6 live-service verification and final acceptance remain pending.
+
+## Phase 7: Grounded order support
+
+Customers can call POST /api/support/ask with a Bearer token and JSON:
+`{"order_id":"<owned UUID>","question":"Why is my order late?"}`.
+The optional message alias is accepted instead of question (1–512 characters).
+If order_id is omitted, a single UUID in the question or exactly one active
+owned order is selected; otherwise the response requests clarification.
+A missing/invalid token is 401, non-customer role is 403, and absent/unowned
+orders are concealed as 404. Invalid payloads are 422.
+
+The response includes answer, order_id, status, eta_seconds, delay_reason,
+tools_used, grounded, response_mode, order_version and structured delay evidence.
+Clarification has grounded=false and no order facts. The delay object distinguishes
+operational_stage, reason and confirmed_delay (an internal dispatch threshold,
+not a promised delivery deadline); ETA is nullable and shares the tracking
+snapshot, including batch-aware estimates.
+
+Admins can GET /api/admin/orders/{id}/delay. Both endpoints are read-only and
+do not expose private coordinates, customer identities or other order IDs.
+
+### Optional real model
+
+Default: SUPPORT_PROVIDER=disabled; deterministic support works with no API key.
+To enable genuine OpenAI-compatible function calling, put the following in your
+private .env file, not in Git, and restart the API:
+
+    SUPPORT_PROVIDER=openai_compatible
+    SUPPORT_MODEL=llama-3.3-70b-versatile
+    SUPPORT_BASE_URL=https://api.groq.com/openai/v1
+    SUPPORT_API_KEY=<your authorized provider key>
+
+See [Groq tool use](https://console.groq.com/docs/tool-use/overview).
+No paid resources are created by this repository. The provider receives the
+question with UUID references removed and bounded order-scoped facts, not
+customer/rider IDs or coordinates. Do not include sensitive details in questions.
+The final provider response selects an intent only; server-rendered answers are
+authoritative. No key, timeout, API error, invalid/unknown tool calls, invalid
+output, saturation or Redis outage results in deterministic_fallback.
+Provider requests require a successful distributed support quota debit; disabling
+rate limiting also disables provider usage. Default quota 10 per actor per
+60 seconds, 2 concurrent provider requests per API process, 8-second overall
+provider budget and 5 model-requested tool calls.
+
+Reproduce synthetic evaluation from backend:
+`uv run --locked python support_eval.py` and
+`uv run --locked pytest tests/unit/test_support.py -q`.
+See docs/PERFORMANCE.md for measured limitations; real-provider and real-service
+checks must not be inferred from synthetic test results.

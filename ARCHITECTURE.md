@@ -278,3 +278,36 @@ The route planner enumerates precedence-valid sequences for precisely two accept
 Pressure is computed using one statement with PostGIS geography radius predicates, paid READY order anti-existence checks and remaining fresh rider capacity derived from the existing occupancy expression. Migration 0007 supplies a partial restaurant index for waiting demand. Pressure is advisory, reused only during contention retries for the same claim; no persisted cache can influence eligibility. The selected search radius and pressure query duration are stored on the existing offer creation event. Neither pressure nor route planning changes lock hierarchy, queue ordering, payment, expiration or assignment constraints.
 
 Redis token buckets run one atomic Lua script using server time, per-category limits, SHA-256 principal keys and expiry after the configured refill window. Actor limits are enforced after database-backed JWT verification and before business mutation. Login/provisioning fail protectively if the limiter is unavailable, while core authenticated and payment operations fail open with sanitized observability. No SSE frames consume quotas. The Docker entrypoint disables forwarded-header interpretation; a production reverse proxy must be explicitly trusted, strip untrusted inbound forwarding headers and set the real peer address if IP quota separation is desired.
+
+## Phase 7 support architecture
+
+The support router uses the existing verified customer/admin actor dependencies.
+A read-only logical snapshot is assembled inside a PostgreSQL REPEATABLE READ
+transaction: owner authorization, order state/history, order-scoped dispatch
+offers/job, existing tracking snapshot (including batch ETA) and geographic
+pressure when READY/unassigned. The transaction ends before any remote request.
+The observed timestamp/order version identify the point-in-time evidence; the
+answer may become stale as the order changes, so the tracking stream remains
+authoritative for ongoing updates.
+
+Five allowlisted no-argument tools expose only bounded safe views of that
+snapshot: get_order_details, get_order_timeline (20 status records and 20 offers),
+get_rider_location (assigned/online/last seen, no coordinates), get_delivery_eta
+(tracking result and quality), get_delay_reason (classification/evidence). A tool
+context is created only after authorization; model arguments cannot choose users,
+order IDs, queries, URLs or mutations. Tools report actual invocations, including
+server-requested core facts. The deterministic and model paths share the same
+facts. The model may select status, eta or delay only; strict output parsing
+rejects any factual prose or extra fields and a deterministic renderer emits all
+factual data. Provider usage is optional, bounded, per-actor rate limited and
+disabled when the Redis quota debit cannot be verified. Provider calls occur
+outside the database transaction.
+
+Operational classification uses payment, fulfillment status, assigned rider
+freshness, expired offers and geographic pressure. For READY unassigned, a live
+pending offer takes precedence over historical expiry/pressure explanations;
+expired offers then take precedence over measured HIGH pressure. Stale or
+missing rider GPS is telemetry evidence, not proof of missed delivery. A
+configurable default 120-second unassigned READY threshold flags internal
+dispatch waiting; current ETA is not a contractual deadline. Terminal status
+takes precedence. Batch routing alone never implies delay.

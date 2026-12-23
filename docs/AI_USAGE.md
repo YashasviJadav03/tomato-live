@@ -33,3 +33,15 @@ The project owner supplied the Phase 5 brief. Codex implemented authenticated SS
 ## December 23, 2026 - Phase 6 (implementation and local checks)
 
 The owner supplied the three-bonus implementation brief. Codex implemented the route planner, advisory commitment projections, private rider route endpoint, batch ETA reconciliation, geographic pressure and adaptive dispatch, Redis token-bucket policies, typed settings, partial index migration, and associated tests/documentation. Docker engine access was denied and loopback PostgreSQL and Redis could not be reached in the executor; live checks and benchmarks were not observed. No deployment or human-run verification was recorded.
+
+## December 23, 2026 - Phase 7
+
+The owner supplied the M7 support phase brief. Codex implemented an authorized
+read-only support snapshot and tools, operational evidence classification,
+shared tracking ETA, strict provider intent and genuine function call protocol,
+deterministic fallback, support quota, admin route, tests and documentation.
+Codex consulted official Groq documentation for the tool-capable model example,
+ran local lint/type/unit and synthetic checks and queried hosted Phase 6 CI.
+No actual provider key was used; provider protocol tests are mocked.
+No human-run verification, live provider evaluation or external deployment
+was recorded.

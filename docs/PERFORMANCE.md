@@ -212,3 +212,20 @@ Remove-Item Env:TOMATO_RUN_INTEGRATION
 The HTTP test drives real evaluation actors, signed mock payments, dispatch and acceptance, route/SSE privacy and delivery recomputation. The pressure tests exercise reservations, zero supply and expanded radius. The Redis tests use two independent clients and two HTTP API instances with isolated prefixes. They were added but not executed in the current environment. Run using a clean dedicated test database.
 
 Use the existing Phase 4B fulfillment and Phase 5 tracking workload commands with all three flags enabled. Compare first-offer latency against the recorded 10.27 s Phase 4B p99; report actual route classifications and savings from dispatch events, GPS/SSE latency, pressure query_ms, capacity violations, duplicate assignments, unexpected 429s/errors and resource usage. The full combined workload, live query EXPLAIN and cost measurements remain pending. No performance gain or regression result is claimed.
+
+## Phase 7 evaluation (December 23, 2026)
+
+Synthetic fixtures (not actual provider or database requests): 21/21 status
+matches, 21/21 delay category matches, 21/21 ETA and grounded-flag matches,
+21/21 tool allowlist matches, 21/21 deterministic fallback mode matches.
+Observed local render-only latency: mean 0.018 ms, maximum 0.054 ms, one small
+run. These figures do not include authentication, database reads, HTTP,
+Redis or provider inference and are not production latency estimates.
+The fixture cases include adversarial prompts and terminal, unassigned,
+stale-rider, demand and ETA conditions. Mocked HTTP provider protocol tests
+exercise real orchestration code, invalid/unknown arguments, hallucinated
+status/ETA, quota and timeout handling. No real-provider accuracy or latency
+is claimed. Real-service authorization, shared rate limiting, batch-aware ETA,
+full lifecycle demonstrations and migration drift need hosted or local services;
+unauthorized disclosure count for live requests is not measured in this run.
+Repeat using backend/support_eval.py and tests/unit/test_support.py.

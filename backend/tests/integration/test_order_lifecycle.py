@@ -122,6 +122,7 @@ async def scenario() -> AsyncIterator[Scenario]:
     settings = Settings.from_environment().model_copy(
         update={
             "enable_eval_actors": True,
+            "support_provider": "disabled",
             "jwt_secret": jwt_secret,
             "payment_webhook_secret": SecretStr(secret),
             "payment_webhook_tolerance_seconds": 300,
@@ -273,6 +274,19 @@ async def test_admin_reads_operational_data_without_customer_location(scenario: 
     result = await scenario.client.get(f"/api/orders/{order_id}", headers=scenario.auth("admin"))
     assert result.status_code == 200 and result.json()["id"] == order_id
     assert "delivery_location" not in result.json()
+    delay = await scenario.client.get(
+        f"/api/admin/orders/{order_id}/delay", headers=scenario.auth("admin")
+    )
+    assert delay.status_code == 200
+    assert delay.json()["reason"] == "PAYMENT_PENDING"
+    assert "delivery_location" not in delay.text
+    assert (
+        await scenario.client.post(
+            "/api/support/ask",
+            json={"order_id": order_id, "question": "Where?"},
+            headers=scenario.auth("admin"),
+        )
+    ).status_code == 403
     assert (await scenario.move(order_id, "ACCEPTED", "admin")).status_code == 403
 
 
@@ -606,3 +620,55 @@ async def test_same_provider_event_can_only_pay_one_order_in_cross_order_race(
             select(Order.payment_status).where(Order.id.in_((UUID(first), UUID(second))))
         )
         assert sorted(payments) == ["PENDING", "SUCCEEDED"]
+
+
+async def test_support_owned_order_and_lifecycle(scenario: Scenario) -> None:
+    order_id = await new_order(scenario)
+    endpoint = "/api/support/ask"
+    body = {"order_id": order_id, "question": "Why is my order late?"}
+    assert (await scenario.client.post(endpoint, json=body)).status_code == 401
+    assert (
+        await scenario.client.post(endpoint, json=body, headers=scenario.auth("restaurant"))
+    ).status_code == 403
+    assert (
+        await scenario.client.post(endpoint, json=body, headers=scenario.auth("other_customer"))
+    ).status_code == 404
+    assert (
+        await scenario.client.post(
+            endpoint, json={**body, "order_id": "invalid"}, headers=scenario.auth("customer")
+        )
+    ).status_code == 422
+    assert (
+        await scenario.client.get(
+            f"/api/admin/orders/{order_id}/delay", headers=scenario.auth("customer")
+        )
+    ).status_code == 403
+
+    async def check(status: str, reason: str) -> None:
+        result = await scenario.client.post(endpoint, json=body, headers=scenario.auth("customer"))
+        assert result.status_code == 200, result.text
+        payload = result.json()
+        assert payload["grounded"] is True
+        assert payload["status"] == status
+        assert payload["delay_reason"] == reason
+        assert payload["eta_seconds"] is None
+
+    await check("PLACED", "PAYMENT_PENDING")
+    assert (await scenario.payment(order_id, uuid4().hex)).status_code == 200
+    await check("PLACED", "AWAITING_RESTAURANT_ACCEPTANCE")
+    assert (await scenario.move(order_id, "ACCEPTED")).status_code == 200
+    await check("ACCEPTED", "RESTAURANT_PREPARATION")
+    assert (await scenario.move(order_id, "READY")).status_code == 200
+    result = await scenario.client.post(
+        endpoint, json={"question": "Where is my order?"}, headers=scenario.auth("customer")
+    )
+    assert result.status_code == 200
+    assert result.json()["status"] == "READY"
+    assert result.json()["order_id"] == order_id
+    assert result.json()["delay_reason"] in ("DISPATCH_SEARCH", "HIGH_DEMAND")
+    second = await new_order(scenario)
+    assert second != order_id
+    result = await scenario.client.post(
+        endpoint, json={"question": "Where is my order?"}, headers=scenario.auth("customer")
+    )
+    assert result.json()["response_mode"] == "clarification"

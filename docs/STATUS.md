@@ -1,10 +1,18 @@
 # Phase status
 
+## Phase 7 implementation present; live verification pending - December 23, 2026
+
+- Implemented customer support and admin delay inspection with authorized, consistent PostgreSQL snapshots, existing batch-aware tracking ETA, five bounded tools, evidence classification, optional genuine OpenAI-compatible function calling and a deterministic factual renderer.
+- Local checks: 180 unit tests passed, 93 integration tests deselected. Strict mypy, Ruff, locked dependency check/sync, Compose configuration and actionlint passed. Synthetic support evaluation matched all 21 expected status, classification, ETA/grounding, allowlist and fallback cases; mock protocol tests are not a live LLM evaluation.
+- Added real-service lifecycle, authorization, admin privacy and batch ETA regression assertions. PostgreSQL and Redis remain unreachable from the executor; live Phase 7 integration, migration drift, Docker smoke, provider smoke and real HTTP walkthrough remain pending.
+- Phase 6 corrective commit 3a3a770 hosted Backend CI run 51391280827 completed successfully. Phase 6 live bonus demonstrations and combined workload remain pending; no live bonus results are claimed.
+- Phase 8 handoff: simulator, measured 200-order/100-rider and configurable 300-order/100-rider workload, invariants and latency; integrate support evaluation against real order data before final submission.
+
 ## Phase 6 implementation present; live verification pending - December 23, 2026
 
 - Added all three bonus paths: deterministic compatible two-order route plans, rider-owned route and private batch ETA reconciliation; geographic demand/supply and adaptive radius/backoff; distributed Redis token buckets with role-safe source selection and bounded outage behavior.
 - Feature flags default enabled. The original lock hierarchy and capacity invariants remain unchanged in code. Added migration 0007 for the paid READY order lookup. No external infrastructure provisioned.
-- 151 unit tests passed (92 integration tests deselected), with 44% branch-enabled unit-only coverage; routing 100%, pressure 86%, rate limiter 77%. Ruff lint/format, strict mypy, locked dependency sync/check, Compose configuration validation and actionlint passed locally. Docker Desktop access was denied, and PostgreSQL/Redis loopback ports were unreachable. Real-service integration, migration drift, actual API/worker smoke, combined workload and CI verification must be completed before calling Phase 6 fully complete.
+- 151 unit tests passed (92 integration tests deselected), with 44% branch-enabled unit-only coverage; routing 100%, pressure 86%, rate limiter 77%. Ruff lint/format, strict mypy, locked dependency sync/check, Compose configuration validation and actionlint passed locally. Docker Desktop access was denied, and PostgreSQL/Redis loopback ports were unreachable. Real-service integration, migration drift, actual API/worker smoke, combined workload must be completed before calling Phase 6 fully complete; corrective hosted CI subsequently passed (see above).
 - See [Phase 6 contracts](SPEC.md#phase-6-bonus-contracts) and [estimator output and pending tests](PERFORMANCE.md#phase-6-bonuses).
 
 
