@@ -162,6 +162,9 @@ async def stream_updates(
                 and latest.location_revision != current.location_revision
             ):
                 yield frame("location", latest)
+            elif latest.eta_seconds != current.eta_seconds:
+                # A paired assignment may change the estimate without this order's version.
+                yield frame("snapshot", latest)
             if latest.status in TERMINAL:
                 return
             current = latest

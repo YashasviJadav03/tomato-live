@@ -6,11 +6,13 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from app.actors.models import Actor, ActorRole
-from app.api.dependencies import AppResources
+from app.api.dependencies import AppResources, AppSettings
 from app.auth.dependencies import require_owner, require_roles
 from app.dispatch.acceptance import AcceptanceResult, accept_offer
 from app.dispatch.eligibility import valid_pending_offer
 from app.dispatch.models import RiderOffer
+from app.dispatch.routes import read_route
+from app.dispatch.routing import RoutePlan
 
 router = APIRouter(prefix="/api/riders", tags=["Rider offers"])
 
@@ -55,7 +57,21 @@ async def accept(
     offerId: UUID,
     actor: Annotated[Actor, Depends(require_roles(ActorRole.RIDER))],
     resources: AppResources,
+    settings: AppSettings,
 ) -> AcceptanceResult:
     """Accept a pending offer or return its already committed assignment. No body is required."""
     require_owner(actor, id, conceal=True)
-    return await accept_offer(resources.sessions, actor.id, offerId)
+    return await accept_offer(resources.sessions, actor.id, offerId, settings)
+
+
+@router.get("/{id}/route")
+async def rider_route(
+    id: UUID,
+    actor: Annotated[Actor, Depends(require_roles(ActorRole.RIDER))],
+    resources: AppResources,
+    settings: AppSettings,
+) -> RoutePlan:
+    """Advisory remaining route for accepted assignments only."""
+    require_owner(actor, id, conceal=True)
+    async with resources.sessions() as session:
+        return await read_route(session, settings, actor.id)

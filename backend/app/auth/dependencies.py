@@ -12,6 +12,7 @@ from app.api.dependencies import AppResources
 from app.auth.passwords import PasswordVerifier
 from app.auth.security import TokenClaims, TokenSigner
 from app.core.errors import PublicError
+from app.core.rate_limit import enforce_actor
 
 _bearer = HTTPBearer(auto_error=False, scheme_name="BearerAuth", bearerFormat="JWT")
 
@@ -47,11 +48,14 @@ async def get_verified_claims(
 VerifiedClaims = Annotated[TokenClaims, Depends(get_verified_claims)]
 
 
-async def get_current_actor(resources: AppResources, claims: VerifiedClaims) -> Actor:
+async def get_current_actor(
+    request: Request, resources: AppResources, claims: VerifiedClaims
+) -> Actor:
     async with resources.sessions() as session:
         actor = await session.get(Actor, claims.sub)
     if actor is None or not actor.is_active or actor.role != claims.role:
         raise authentication_error("INVALID_TOKEN", "Invalid access token")
+    await enforce_actor(request, actor.id)
     return actor
 
 

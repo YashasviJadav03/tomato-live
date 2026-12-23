@@ -11,7 +11,9 @@ from app.actors.models import RestaurantProfile
 from app.core.config import Settings
 from app.dispatch.eligibility import OFFER_LIFETIME, find_eligible_rider, lock_rider, offer_is_live
 from app.dispatch.models import DeliveryAssignment, OfferStatus, RiderOffer
+from app.dispatch.pressure import Pressure, measure_pressure
 from app.dispatch.queue import Claim, LeaseLost, check_lease, finish_claim, lock_job
+from app.dispatch.routes import read_route
 from app.orders.models import Order, OrderEvent
 from app.orders.policy import OrderStatus, PaymentStatus
 from app.orders.service import lock_order
@@ -40,6 +42,7 @@ def record_decision(
     distance: float | None = None,
     replacement: bool = False,
     assignment_id: UUID | None = None,
+    advisory: dict[str, object] | None = None,
 ) -> None:
     order.version += 1
     session.add(
@@ -56,6 +59,7 @@ def record_decision(
                 "distance_meters": distance,
                 "reason": offer.resolution_reason,
                 "replacement": replacement,
+                **(advisory or {}),
                 **(
                     {"assignment_id": str(assignment_id), "assignment_state": "ACTIVE"}
                     if assignment_id is not None
@@ -66,8 +70,12 @@ def record_decision(
     )
 
 
-def retry_at(now: datetime, settings: Settings, attempts: int = 1) -> datetime:
-    delay = settings.dispatch_retry_seconds * 2 ** min(2, max(0, attempts - 1))
+def retry_at(
+    now: datetime, settings: Settings, attempts: int = 1, *, base_seconds: float | None = None
+) -> datetime:
+    delay = (
+        base_seconds if base_seconds is not None else settings.dispatch_retry_seconds
+    ) * 2 ** min(2, max(0, attempts - 1))
     return now + timedelta(seconds=delay + uniform(0, delay / 4))
 
 
@@ -78,9 +86,10 @@ async def process_claim(
 ) -> Result:
     excluded: set[UUID] = set()
     search_ms = 0.0
+    pressure_cache: dict[UUID, Pressure] = {}
     try:
         for _ in range(MAX_CONTENTION_TRIES):
-            result = await try_dispatch(sessions, claim, settings, excluded)
+            result = await try_dispatch(sessions, claim, settings, excluded, pressure_cache)
             search_ms += result.search_ms
             if result.outcome != "capacity_contention":
                 return Result(
@@ -103,6 +112,7 @@ async def try_dispatch(
     claim: Claim,
     settings: Settings,
     excluded: set[UUID],
+    pressure_cache: dict[UUID, Pressure],
 ) -> Result:
     async with sessions.begin() as session:
         # Acceptance acquires the same order and job locks before touching rider capacity.
@@ -162,7 +172,13 @@ async def try_dispatch(
         if pickup is None:
             raise RuntimeError("Missing order pickup geography")
         now = await check_lease(session, job)
-        radius = settings.dispatch_radius_meters
+        pressure_started = perf_counter()
+        pressure = pressure_cache.get(order.restaurant_id)
+        if settings.enable_surge_dispatch and pressure is None:
+            pressure = await measure_pressure(session, settings, pickup)
+            pressure_cache[order.restaurant_id] = pressure
+        pressure_ms = (perf_counter() - pressure_started) * 1000
+        radius = pressure.effective_radius_meters if pressure else settings.dispatch_radius_meters
         started = perf_counter()
         candidate = await find_eligible_rider(
             session,
@@ -183,7 +199,16 @@ async def try_dispatch(
         search_ms = (perf_counter() - started) * 1000
         if candidate is None:
             now = await check_lease(session, job)
-            await finish_claim(session, claim, run_after=retry_at(now, settings, job.attempts))
+            await finish_claim(
+                session,
+                claim,
+                run_after=retry_at(
+                    now,
+                    settings,
+                    job.attempts,
+                    base_seconds=pressure.retry_seconds if pressure else None,
+                ),
+            )
             return Result("no_candidate", search_ms=search_ms)
 
         await lock_rider(session, candidate.rider_id)
@@ -206,6 +231,19 @@ async def try_dispatch(
             expires_at=now + OFFER_LIFETIME,
         )
         session.add(offer)
+        advisory: dict[str, object] = {}
+        if pressure:
+            advisory["pressure"] = {**pressure.model_dump(mode="json"), "query_ms": pressure_ms}
+        if settings.enable_route_batching and verified.capacity >= 2:
+            await session.flush()
+            plan = await read_route(session, settings, verified.rider_id, provisional=True)
+            if plan.active_assignment_count == 2:
+                advisory["provisional_route"] = {
+                    "classification": plan.classification,
+                    "reason": plan.reason,
+                    "distance_saved_meters": plan.distance_saved_meters,
+                }
+        now = await check_lease(session, job)
         record_decision(
             session,
             order,
@@ -216,6 +254,7 @@ async def try_dispatch(
             radius=radius,
             distance=verified.distance_meters,
             replacement=prior is not None,
+            advisory=advisory,
         )
         await finish_claim(session, claim, run_after=offer.expires_at)
         first_ms = (

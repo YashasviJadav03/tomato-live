@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.dependencies import authentication_error
+from app.core.config import Settings
 from app.core.errors import PublicError
 from app.dispatch.eligibility import (
     ACTIVE_ASSIGNMENTS,
@@ -17,6 +18,7 @@ from app.dispatch.eligibility import (
 )
 from app.dispatch.models import AssignmentState, DeliveryAssignment, OfferStatus, RiderOffer
 from app.dispatch.queue import complete_accepted_job, db_time, lock_order_job, requeue_revoked_offer
+from app.dispatch.routes import read_route
 from app.dispatch.service import record_decision
 from app.locations.service import FRESH_FOR
 from app.orders.policy import OrderStatus, PaymentStatus
@@ -48,9 +50,10 @@ async def accept_offer(
     sessions: async_sessionmaker[AsyncSession],
     rider_id: UUID,
     offer_id: UUID,
+    settings: Settings,
 ) -> AcceptanceResult:
     async with sessions.begin() as session:
-        result = await accept_locked(session, rider_id, offer_id)
+        result = await accept_locked(session, rider_id, offer_id, settings)
     # A revoked reservation is durable even though the HTTP response is a conflict.
     if isinstance(result, PublicError):
         raise result
@@ -61,6 +64,7 @@ async def accept_locked(
     session: AsyncSession,
     rider_id: UUID,
     offer_id: UUID,
+    settings: Settings,
 ) -> AcceptanceResult | PublicError:
     owned_offer = (RiderOffer.id == offer_id, RiderOffer.rider_id == rider_id)
     order_id = await session.scalar(select(RiderOffer.order_id).where(*owned_offer))
@@ -130,6 +134,17 @@ async def accept_locked(
         accepted_at=now,
     )
     session.add(assignment)
+    advisory: dict[str, object] = {}
+    if settings.enable_route_batching:
+        await session.flush()
+        plan = await read_route(session, settings, rider_id, pair_only=True)
+        if plan.active_assignment_count == 2:
+            advisory["accepted_route"] = {
+                "classification": plan.classification,
+                "reason": plan.reason,
+                "baseline_distance_meters": plan.baseline_distance_meters,
+                "distance_saved_meters": plan.distance_saved_meters,
+            }
     record_decision(
         session,
         order,
@@ -138,6 +153,7 @@ async def accept_locked(
         now,
         attempt=job.attempts,
         assignment_id=assignment.id,
+        advisory=advisory,
     )
     # Flush the conversion before completing the job, with both steps in the same transaction.
     await session.flush()

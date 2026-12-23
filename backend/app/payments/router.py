@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from app.api.dependencies import AppResources, AppSettings
 from app.core.errors import PublicError
+from app.core.rate_limit import enforce
 from app.payments.service import PaymentResult, PaymentWebhook, apply_payment
 from app.payments.signature import verify_signature
 
@@ -48,6 +49,7 @@ async def webhook(
     ] = None,
 ) -> PaymentResult:
     """Apply a signed mock-provider payment without moving the fulfillment state."""
+    await enforce(request, "payment")
     secret = settings.payment_webhook_secret
     if secret is None or not secret.get_secret_value():
         raise PublicError(503, "WEBHOOK_UNAVAILABLE", "Webhook signing is not configured")

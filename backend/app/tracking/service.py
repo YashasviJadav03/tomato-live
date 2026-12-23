@@ -13,6 +13,7 @@ from app.core.config import Settings
 from app.core.geography import Coordinates
 from app.dispatch.eligibility import ACTIVE_ASSIGNMENTS
 from app.dispatch.models import AssignmentState, DeliveryAssignment
+from app.dispatch.routes import read_route
 from app.locations.models import RiderLocation
 from app.locations.service import FRESH_FOR
 from app.orders.models import Order, OrderEvent
@@ -56,7 +57,18 @@ def public_change(
 
 def snapshot_query() -> Select[
     tuple[
-        Order, DeliveryAssignment, datetime, int, float, float, float, float, float, float, datetime
+        Order,
+        DeliveryAssignment,
+        datetime,
+        int,
+        float,
+        float,
+        float,
+        float,
+        float,
+        float,
+        datetime,
+        int,
     ]
 ]:
     # Query coordinates only for the assigned rider while the order is in fulfillment.
@@ -68,6 +80,13 @@ def snapshot_query() -> Select[
         .order_by(assignment.accepted_at.desc(), assignment.id)
         .limit(1)
         .correlate(Order)
+        .scalar_subquery()
+    )
+    peer = aliased(DeliveryAssignment)
+    active_count = (
+        select(func.count(peer.id))
+        .where(peer.rider_id == assignment.rider_id, peer.state.in_(ACTIVE_ASSIGNMENTS))
+        .correlate(assignment)
         .scalar_subquery()
     )
     point = cast(RiderLocation.position, Geometry("POINT", srid=4326))
@@ -86,6 +105,7 @@ def snapshot_query() -> Select[
             func.ST_Y(destination),
             func.ST_X(destination),
             func.statement_timestamp(),
+            active_count,
         )
         .select_from(Order)
         .join(Actor, Actor.id == Order.customer_id)
@@ -142,6 +162,7 @@ async def read_update(
             destination_lat,
             destination_lng,
             now,
+            assignment_count,
         ) = row._tuple()
         tracked = (
             assigned is not None
@@ -157,6 +178,15 @@ async def read_update(
             Coordinates(lat=pickup_lat, lng=pickup_lng),
             Coordinates(lat=destination_lat, lng=destination_lng),
         )
+        if (
+            settings.enable_route_batching
+            and tracked
+            and location is not None
+            and assignment_count == 2
+        ):
+            route = await read_route(session, settings, assigned.rider_id, pair_only=True)
+            if route.classification == "BATCHED":
+                eta = route.eta_seconds.get(order.id, eta)
         snapshot = TrackingSnapshot(
             order_id=order.id,
             status=order.status,

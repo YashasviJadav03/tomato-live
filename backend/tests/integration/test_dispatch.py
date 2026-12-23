@@ -29,6 +29,7 @@ from app.core.logging import application_logger
 from app.core.resources import Resources
 from app.dispatch.eligibility import OFFER_LIFETIME, occupied_slots
 from app.dispatch.models import AssignmentState, DeliveryAssignment, OfferStatus, RiderOffer
+from app.dispatch.pressure import measure_pressure
 from app.dispatch.queue import Claim, claim_jobs, db_time
 from app.dispatch.service import Result, process_claim
 from app.dispatch.worker import run_claim, worker_loop
@@ -1232,3 +1233,39 @@ async def test_delivery_rolls_back_order_actor_capacity_and_history(
         )
     assert (await status_http(dispatch, rider, order, OrderStatus.DELIVERED)).status_code == 200
     assert await dispatch.slots(rider) == 0
+
+
+async def test_bonus_surge_expands_radius_and_tracks_reserved_supply(
+    dispatch: DispatchFixture,
+) -> None:
+    (far,) = await dispatch.make_riders([1], offsets=[0.075])
+    (order,) = await dispatch.make_orders(1)
+    async with dispatch.resources.sessions() as session:
+        before = await measure_pressure(session, dispatch.settings, CENTER)
+    assert before.waiting_orders == 1 and before.available_slots == 0
+    assert before.surge_level == "HIGH" and before.effective_radius_meters == 10000
+    assert (await dispatch.work()).rider_id == far
+    async with dispatch.resources.sessions() as session:
+        after = await measure_pressure(session, dispatch.settings, CENTER)
+    assert after.waiting_orders == 0 and after.surge_level == "NORMAL"
+    print("Pressure before/after:", before.model_dump_json(), after.model_dump_json())
+
+
+async def test_bonus_pressure_reservations_expiry_and_inactive_riders(
+    dispatch: DispatchFixture,
+) -> None:
+    rider, offline = await dispatch.make_riders([2, 5])
+    first, second, third = await dispatch.make_orders(3, due=False)
+    async with dispatch.resources.sessions.begin() as session:
+        await session.execute(update(Actor).where(Actor.id == offline).values(is_active=False))
+    await dispatch.reserve_fixture(first, rider, assignment=AssignmentState.ACTIVE)
+    await dispatch.reserve_fixture(second, rider, expired=True)
+    async with dispatch.resources.sessions() as session:
+        result = await measure_pressure(session, dispatch.settings, CENTER)
+    assert result.waiting_orders == 2 and result.available_slots == 1
+    assert result.surge_level == "ELEVATED"
+    await dispatch.reserve_fixture(third, rider)
+    async with dispatch.resources.sessions() as session:
+        result = await measure_pressure(session, dispatch.settings, CENTER)
+    assert result.waiting_orders == 1 and result.available_slots == 0
+    assert result.surge_level == "HIGH"

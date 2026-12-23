@@ -39,6 +39,11 @@ class Order(Base):
         ),
         Index("ix_orders_customer", "customer_id"),
         Index("ix_orders_restaurant", "restaurant_id"),
+        Index(
+            "ix_orders_ready_pressure",
+            "restaurant_id",
+            postgresql_where=text("status = 'READY' AND payment_status = 'SUCCEEDED'"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)

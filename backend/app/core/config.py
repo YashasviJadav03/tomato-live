@@ -33,6 +33,28 @@ class Settings(BaseSettings):
     dispatch_radius_meters: float = Field(default=5000, gt=0, le=100_000)
     dispatch_retry_seconds: float = Field(default=2, ge=0.5, le=60)
     dispatch_offer_cooldown_seconds: float = Field(default=10, ge=1, le=120)
+    enable_rate_limiting: bool = True
+    rate_limit_namespace: str = Field(
+        default="tomato:ratelimit:v1", pattern=r"^[a-zA-Z0-9:_-]{1,80}$"
+    )
+    rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    rate_limit_timeout_seconds: float = Field(default=0.15, ge=0.01, le=2)
+    rate_limit_location: int = Field(default=120, ge=1, le=100000)
+    rate_limit_offers: int = Field(default=240, ge=1, le=100000)
+    rate_limit_accept: int = Field(default=60, ge=1, le=100000)
+    rate_limit_create: int = Field(default=120, ge=1, le=100000)
+    rate_limit_status: int = Field(default=240, ge=1, le=100000)
+    rate_limit_read: int = Field(default=600, ge=1, le=100000)
+    rate_limit_track: int = Field(default=60, ge=1, le=100000)
+    rate_limit_login: int = Field(default=10, ge=1, le=100000)
+    rate_limit_eval: int = Field(default=20, ge=1, le=100000)
+    rate_limit_payment: int = Field(default=6000, ge=1, le=100000)
+    enable_surge_dispatch: bool = True
+    surge_max_radius_meters: float = Field(default=10000, gt=0, le=100000)
+    enable_route_batching: bool = True
+    batch_max_delay_seconds: int = Field(default=180, ge=0, le=1800)
+    batch_max_eta_increase: float = Field(default=0.25, ge=0, le=1)
+    batch_min_saving_meters: float = Field(default=50, gt=0, le=10000)
     tracking_reconcile_seconds: float = Field(default=5, ge=0.25, le=30)
     tracking_heartbeat_seconds: float = Field(default=15, ge=0.25, le=60)
     tracking_send_timeout_seconds: float = Field(default=5, ge=0.25, le=30)

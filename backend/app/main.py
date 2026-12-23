@@ -16,6 +16,7 @@ from app.core.errors import PublicError, http_error, public_error, validation_er
 from app.core.logging import application_logger
 from app.core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from app.core.resources import open_resources
+from app.dispatch.admin import router as dispatch_admin_router
 from app.dispatch.router import router as offers_router
 from app.evaluation.router import router as evaluation_router
 from app.locations.router import router as locations_router
@@ -55,6 +56,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.settings = config
+    app.state.logger = app_logger
     app.state.token_signer = TokenSigner(config.jwt_secret, config.jwt_issuer, config.jwt_audience)
     app.add_exception_handler(RequestValidationError, validation_error)
     app.add_exception_handler(HTTPException, http_error)
@@ -65,6 +67,7 @@ def create_app(
     app.include_router(tracking_router)
     app.include_router(locations_router)
     app.include_router(offers_router)
+    app.include_router(dispatch_admin_router)
     app.include_router(payments_router)
     if config.enable_eval_actors:
         app.include_router(evaluation_router)
@@ -81,6 +84,6 @@ def create_app(
             "Last-Event-ID",
             REQUEST_ID_HEADER,
         ],
-        expose_headers=[REQUEST_ID_HEADER],
+        expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
     )
     return app

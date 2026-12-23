@@ -94,6 +94,7 @@ async def network(settings: Settings) -> AsyncIterator[Server]:
         uvicorn.Config(
             app,
             access_log=False,
+            proxy_headers=False,
             log_config=None,
             timeout_graceful_shutdown=2,
             ws="none",
@@ -591,3 +592,99 @@ async def test_expiry_deactivation_and_reconciliation_without_redis(scenario: Sc
 async def anext_until_closed(events: AsyncIterator[Event]) -> None:
     while True:
         await anext(events)
+
+
+async def test_bonus_batching_http_and_private_eta(scenario: Scenario) -> None:
+    client = scenario.server.client
+    rider = scenario.actors.riders[0]
+    first_owner, second_owner = scenario.actors.customers
+    restaurant = scenario.actors.restaurants[0]
+    orders = []
+    for owner, offset in ((first_owner, 0.02), (second_owner, 0.021)):
+        created = await client.post(
+            "/api/orders",
+            headers={**auth(owner), "Idempotency-Key": uuid4().hex},
+            json={
+                "restaurant_id": str(restaurant.id),
+                "delivery_location": {**CENTER, "lng": CENTER["lng"] + offset},
+                "total": 100,
+            },
+        )
+        assert created.status_code == 201
+        orders.append(UUID(created.json()["id"]))
+    first, second = orders
+    await ping(client, rider, 0)
+    await scenario.ready(first)
+    await scenario.assign(first, rider)
+    route_path = f"/api/riders/{rider.id}/route"
+    one = (await client.get(route_path, headers=auth(rider))).json()
+    assert one["active_assignment_count"] == 1
+    async with track(client, first_owner, first) as events:
+        initial = await anext(events)
+        await scenario.ready(second)
+        (claim,) = await claim_jobs(scenario.server.resources.sessions, "bonus-batch", 1, 20)
+        assert claim.order_id == second
+        assert (
+            await process_claim(scenario.server.resources.sessions, claim, scenario.settings)
+        ).outcome == "offer_created"
+        pending = (await client.get(route_path, headers=auth(rider))).json()
+        assert pending["active_assignment_count"] == 1
+        offer = next(item for item in await list_offers(client, rider) if item.order_id == second)
+        assert (await send_acceptance(client, rider, offer.offer_id)).status_code == 200
+        response = await client.get(route_path, headers=auth(rider))
+        assert response.status_code == 200
+        route = response.json()
+        assert route["classification"] == "BATCHED"
+        assert route["active_assignment_count"] == 2
+        assert route["distance_saved_meters"] > 0
+        assert route["additional_delay_seconds"][str(first)] <= 180
+        assert (await client.get(route_path, headers=auth(first_owner))).status_code == 403
+        assert (
+            await client.get(route_path, headers=auth(scenario.actors.riders[1]))
+        ).status_code == 404
+        changed = await matching(
+            events,
+            lambda e: (
+                e.kind == "snapshot" and e.data.get("eta_seconds") != initial.data["eta_seconds"]
+            ),
+        )
+        assert changed.version is None
+        assert str(second) not in str(changed.data)
+        assert "stops" not in changed.data
+        assert changed.data["eta_seconds"] == route["eta_seconds"][str(first)]
+    await set_rider_status(client, rider, first, OrderStatus.PICKED_UP)
+    await set_rider_status(client, rider, first, OrderStatus.DELIVERED)
+    remaining = (await client.get(route_path, headers=auth(rider))).json()
+    assert remaining["active_assignment_count"] == 1
+    assert all(stop["order_id"] == str(second) for stop in remaining["stops"])
+    print("HTTP estimated batch route:", route)
+
+
+async def test_bonus_rate_limit_shared_http(scenario: Scenario) -> None:
+    rider, other = scenario.actors.riders
+    settings = scenario.settings.model_copy(
+        update={
+            "rate_limit_namespace": f"tomato:test:{uuid4().hex}",
+            "rate_limit_location": 2,
+            "rate_limit_window_seconds": 10,
+        }
+    )
+    async with network(settings) as a, network(settings) as b:
+        await ping(a.client, rider, 0)
+        await ping(b.client, rider, 0.001)
+        rejected = await a.client.post(
+            f"/api/riders/{rider.id}/location",
+            headers={**auth(rider), "X-Forwarded-For": "192.0.2.99"},
+            json=CENTER,
+        )
+        assert rejected.status_code == 429
+        assert int(rejected.headers["Retry-After"]) >= 1
+        assert rejected.json()["error"]["code"] == "RATE_LIMIT_EXCEEDED"
+        await ping(b.client, other, 0)
+        assert (
+            await a.client.get(f"/api/riders/{rider.id}/offers", headers=auth(rider))
+        ).status_code == 200
+        async with a.resources.sessions() as session:
+            location = await session.get_one(RiderLocation, rider.id)
+            assert location.revision == 2
+        print("Shared HTTP limiter:", rejected.status_code, rejected.headers["Retry-After"])
