@@ -1,5 +1,13 @@
 # Phase status
 
+## Phase 6 implementation present; live verification pending - December 23, 2026
+
+- Added all three bonus paths: deterministic compatible two-order route plans, rider-owned route and private batch ETA reconciliation; geographic demand/supply and adaptive radius/backoff; distributed Redis token buckets with role-safe source selection and bounded outage behavior.
+- Feature flags default enabled. The original lock hierarchy and capacity invariants remain unchanged in code. Added migration 0007 for the paid READY order lookup. No external infrastructure provisioned.
+- 151 unit tests passed (92 integration tests deselected), with 44% branch-enabled unit-only coverage; routing 100%, pressure 86%, rate limiter 77%. Ruff lint/format, strict mypy, locked dependency sync/check, Compose configuration validation and actionlint passed locally. Docker Desktop access was denied, and PostgreSQL/Redis loopback ports were unreachable. Real-service integration, migration drift, actual API/worker smoke, combined workload and CI verification must be completed before calling Phase 6 fully complete.
+- See [Phase 6 contracts](SPEC.md#phase-6-bonus-contracts) and [estimator output and pending tests](PERFORMANCE.md#phase-6-bonuses).
+
+
 ## Phase 5 complete — December 22, 2026
 
 - Owning customers can track orders with bearer-authenticated SSE. Snapshot and replay state come from PostgreSQL. Redis notifications wake relevant subscriptions on every API instance.

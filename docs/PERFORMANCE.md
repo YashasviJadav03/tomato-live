@@ -189,3 +189,26 @@ On December 22, 2026, two dispatch workers, one publisher, and one Compose API h
 Sampled peaks were 15 PostgreSQL connections for the API, eight for dispatch, and one for the publisher. Up to 10 API connections were observed in a non-idle PostgreSQL state. Redis had one Pub/Sub subscription and nine total connections including diagnostic clients. The maximum sampled outbox backlog was 15 events. The gateway keeps at most one coalesced wake-up per stream.
 
 The separate Redis restart smoke replayed pickup at version 7 and recovered location revision 4. It observed 535 seconds ETA on assignment, 236 after movement, 116 at pickup, and zero at delivery. The terminal stream closed during the outage. After Redis restarted the gateway resubscribed and the publisher drained the backlog.
+
+## Phase 6 bonuses
+
+### Observed local estimator exercise (not an HTTP or road benchmark)
+
+With origin/pickup at (0,0), A destination (0,0.02), B destination (0,0.021), and defaults, the executed pure-Python planner selected PA, PB, DA, DB. Baseline estimated distance was 8,478.62 m; optimized distance 2,918.87 m; saved 5,559.75 m (65.57%). A ETA 741 s (+120 s), B ETA 766 s (-1,001 s). Changing B's destination to (0,-0.021) produced SEQUENTIAL, 8,478.62 m and zero savings. Distances use geodesic estimates multiplied by 1.25; they are not measured road-network travel.
+
+### Reproduce the unexecuted live verification
+
+Start and rebuild Compose from the root as described in README, use a dedicated migrated test database (never a live production database), and run from backend:
+
+```powershell
+$env:TOMATO_RUN_INTEGRATION='1'
+uv run --locked --env-file ../.env alembic upgrade head
+uv run --locked --env-file ../.env alembic check
+uv run --locked --env-file ../.env pytest -m integration -k 'bonus or atomic_shared_token_bucket' -s
+uv run --locked --env-file ../.env pytest -m integration
+Remove-Item Env:TOMATO_RUN_INTEGRATION
+```
+
+The HTTP test drives real evaluation actors, signed mock payments, dispatch and acceptance, route/SSE privacy and delivery recomputation. The pressure tests exercise reservations, zero supply and expanded radius. The Redis tests use two independent clients and two HTTP API instances with isolated prefixes. They were added but not executed in the current environment. Run using a clean dedicated test database.
+
+Use the existing Phase 4B fulfillment and Phase 5 tracking workload commands with all three flags enabled. Compare first-offer latency against the recorded 10.27 s Phase 4B p99; report actual route classifications and savings from dispatch events, GPS/SSE latency, pressure query_ms, capacity violations, duplicate assignments, unexpected 429s/errors and resource usage. The full combined workload, live query EXPLAIN and cost measurements remain pending. No performance gain or regression result is claimed.

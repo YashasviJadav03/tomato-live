@@ -287,3 +287,40 @@ Dispatch decision timelines, order event history, assignment explanations, opera
 - Confirm authentication endpoint conventions, token transport for tracking, SSE event names, payloads and reconnect semantics, and exact AI tool names and argument/response schemas.
 - Confirm any environment-specific limits needed beyond the supplied actor generation workloads. Preserve the unauthenticated enabled route and its exact request and response fields.
 - Confirm deployment submission metadata, test login requirements and evaluator acceptance criteria for the bonuses. Track assumptions as proposed until confirmed.
+
+## Phase 6 bonus contracts
+
+### Rider route
+
+`GET /api/riders/{id}/route` requires a valid rider bearer token and its matching rider ID (403 for other roles, 404 for another rider). The JSON fields are:
+
+- `classification`: EMPTY, UNAVAILABLE (missing or stale location), SEQUENTIAL, or BATCHED.
+- `reason`, `active_assignment_count`.
+- `stops`: remaining accepted-order stops (order_id, kind PICKUP/DROPOFF, coordinates lat/lng, arrival_seconds, leg_distance_meters); no pending offers.
+- `total_distance_meters`, `total_duration_seconds`, `baseline_distance_meters`, `distance_saved_meters` are null if unavailable/empty.
+- `eta_seconds` and `additional_delay_seconds`: maps keyed by accepted order UUID. Negative delay is an improvement.
+
+For two unpicked orders A and B, six valid sequences preserve each pickup before its drop-off: PA DA PB DB, PA PB DA DB, PA PB DB DA, PB DB PA DA, PB PA DB DA, PB PA DA DB. Already-picked-up orders retain only drop-off stops. The sequential baseline follows acceptance timestamp then UUID. The first commitment must not be delayed by more than 180 seconds or 25% of its baseline ETA, whichever is smaller. Candidates must save at least 50 estimated meters; the lowest-distance feasible sequence wins deterministically using precedence-preserving enumeration. Pickup handling is 120 seconds by default, distance is great-circle times 1.25, and effective speed is 20 km/h. This is an estimator, not a routing-network measurement. If either pair constraint fails, use sequential planning. Pending offers are considered provisionally in the worker but never exposed in the accepted route. The existing SSE schema remains intact: a paired ETA can change without a cursor increment, emitted as an unversioned snapshot during reconciliation.
+
+### Admin dispatch pressure
+
+`GET /api/admin/dispatch/pressure?lat=...&lng=...` requires admin bearer authentication and finite validated coordinates. Returns waiting_orders, available_slots, demand_to_supply_ratio (null at zero supply), zero_supply, surge_level, effective_radius_meters, retry_seconds, observed_at. Demand counts paid READY orders inside the base pickup radius without active assignments or live offers. Supply sums nonnegative remaining slots of geographically nearby fresh active riders after active assignments and unexpired offers. Empty demand is NORMAL even with zero supply. NORMAL means demand <= supply; ELEVATED means supply < demand <= 2 times supply; HIGH means demand > 2 times supply. By default the search radius is 5/7.5/10 km respectively (bounded by max of base and configured maximum) and retry base is 2/1.5/1 seconds, followed by existing bounded exponential backoff and jitter. Candidate order remains exact nearest eligible with UUID ties. Pressure never determines whether capacity, ownership, or freshness is valid.
+
+### Rate limits
+
+Token bucket defaults below are burst capacity and refill per 60 seconds, not a sliding-window count. All deployed API instances must share Redis, namespace and limits.
+
+| Category | Tokens per minute | Principal |
+| --- | ---: | --- |
+| Rider location | 120 | Verified actor |
+| Offer polling | 240 | Verified actor |
+| Offer acceptance | 60 | Verified actor |
+| Order creation | 120 | Verified actor |
+| Order status | 240 | Verified actor |
+| Reads (orders, auth/me, rider route, admin pressure) | 600 | Verified actor |
+| SSE connection initiation | 60 | Verified actor |
+| Login | 10 | Trusted peer source |
+| Evaluation provisioning | 20 | Trusted peer source |
+| Payment webhook | 6000 | Trusted peer source |
+
+HTTP 429 uses existing error envelope with RATE_LIMIT_EXCEEDED and integer Retry-After seconds. Redis failures time out within the default 150 ms limiter budget: authenticated core endpoints and webhook fail open, login and provisioning return 503 RATE_LIMIT_UNAVAILABLE with Retry-After. HMAC and replay checks remain authoritative. The default Docker server disables forwarding-header processing; no application code trusts arbitrary X-Forwarded-For. Behind a proxy, configure only known trusted proxies and strip spoofed headers upstream. Health, docs and individual SSE events are exempt.

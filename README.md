@@ -1,6 +1,6 @@
 # Tomato Live
 
-Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 5 adds authenticated live order tracking with rider locations, baseline delivery ETA, and reconnect recovery. The [specification](docs/SPEC.md) records the external contract and remaining scope.
+Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 5 adds authenticated live order tracking with rider locations, baseline delivery ETA, and reconnect recovery. Phase 6 adds advisory two-order route optimization, geographic demand/supply pressure, and distributed Redis quotas (live verification pending). The [specification](docs/SPEC.md) records the external contract and remaining scope.
 
 ## Stack
 
@@ -175,3 +175,11 @@ POSTGRES_DB=tomato_identity_test TOMATO_RUN_INTEGRATION=1 uv run --locked --env-
 **Deployment information** Pending deployment phase. The API above runs locally.
 
 See [architecture](ARCHITECTURE.md), [specification](docs/SPEC.md), [phase status](docs/STATUS.md), and [AI usage](docs/AI_USAGE.md).
+
+## Phase 6 bonus capabilities
+
+- **Intelligent batching:** `GET /api/riders/{id}/route` (owning rider only) shows accepted-order stops, estimated distance, savings and ETAs. Only compatible pairs are optimized; other orders remain capacity-safe and sequential.
+- **Surge-aware dispatch:** `GET /api/admin/dispatch/pressure?lat=23.0225&lng=72.5714` (admin only) reports actual local waiting orders, available slots and the search/retry policy. Surge never changes prices.
+- **Distributed quotas:** Redis token buckets by verified actor or trusted peer source, with HTTP 429 and Retry-After. Health and documentation are exempt.
+
+All three flags default to enabled. See [.env.example](.env.example), [specification](docs/SPEC.md#phase-6-bonus-contracts), and [performance verification](docs/PERFORMANCE.md#phase-6-bonuses). Phase 6 live-service verification and final acceptance remain pending.

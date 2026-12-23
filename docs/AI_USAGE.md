@@ -29,3 +29,7 @@ The project owner supplied the Phase 4B requirements. Codex implemented offer ac
 ## December 22, 2026 — Phase 5
 
 The project owner supplied the Phase 5 brief. Codex implemented authenticated SSE, snapshot and replay recovery, the ETA estimator, Redis notifications and the outbox publisher. Codex added network and database tests, ran the isolated tracking and Redis outage exercises, and updated the project documentation. [Phase status](STATUS.md)
+
+## December 23, 2026 - Phase 6 (implementation and local checks)
+
+The owner supplied the three-bonus implementation brief. Codex implemented the route planner, advisory commitment projections, private rider route endpoint, batch ETA reconciliation, geographic pressure and adaptive dispatch, Redis token-bucket policies, typed settings, partial index migration, and associated tests/documentation. Docker engine access was denied and loopback PostgreSQL and Redis could not be reached in the executor; live checks and benchmarks were not observed. No deployment or human-run verification was recorded.
