@@ -170,7 +170,8 @@ POSTGRES_DB=tomato_identity_test TOMATO_RUN_INTEGRATION=1 uv run --locked --env-
 - [x] Dispatch workers, capacity reservations, pending offers, and reassignment
 - [x] Atomic offer acceptance, rider fulfillment, capacity release, and PostgreSQL race coverage
 - [x] Authenticated SSE, outbox publication, reconnect recovery, and baseline ETA
-- [ ] AI support, simulator, bonuses, and frontend
+- [x] Grounded customer support and admin delay inspection
+- [ ] Full simulator and frontend
 
 **Deployment information** Pending deployment phase. The API above runs locally.
 
@@ -188,9 +189,9 @@ All three flags default to enabled. See [.env.example](.env.example), [specifica
 
 Customers can call POST /api/support/ask with a Bearer token and JSON:
 `{"order_id":"<owned UUID>","question":"Why is my order late?"}`.
-The optional message alias is accepted instead of question (1–512 characters).
-If order_id is omitted, a single UUID in the question or exactly one active
-owned order is selected; otherwise the response requests clarification.
+The optional `message` alias is accepted instead of `question` (1–512 characters).
+An explicit `order_id` controls selection. Without it, support uses a single UUID in
+the question or exactly one active owned order. Ambiguous requests ask for clarification.
 A missing/invalid token is 401, non-customer role is 403, and absent/unowned
 orders are concealed as 404. Invalid payloads are 422.
 
@@ -216,12 +217,11 @@ private .env file, not in Git, and restart the API:
     SUPPORT_API_KEY=<your authorized provider key>
 
 See [Groq tool use](https://console.groq.com/docs/tool-use/overview).
-No paid resources are created by this repository. The provider receives the
-question with UUID references removed and bounded order-scoped facts, not
-customer/rider IDs or coordinates. Do not include sensitive details in questions.
-The final provider response selects an intent only; server-rendered answers are
-authoritative. No key, timeout, API error, invalid/unknown tool calls, invalid
-output, saturation or Redis outage results in deterministic_fallback.
+The provider receives only server-generated status, ETA or delay cues and the bounded
+results of tools it calls. Free-form question text, identifiers and coordinates stay
+in the application. The final provider response selects an intent. The server renders
+the factual answer. Missing credentials, provider errors, invalid tool calls, timeouts,
+saturation and Redis outages use `deterministic_fallback`.
 Provider requests require a successful distributed support quota debit; disabling
 rate limiting also disables provider usage. Default quota 10 per actor per
 60 seconds, 2 concurrent provider requests per API process, 8-second overall
@@ -230,5 +230,5 @@ provider budget and 5 model-requested tool calls.
 Reproduce synthetic evaluation from backend:
 `uv run --locked python support_eval.py` and
 `uv run --locked pytest tests/unit/test_support.py -q`.
-See docs/PERFORMANCE.md for measured limitations; real-provider and real-service
-checks must not be inferred from synthetic test results.
+The isolated real HTTP exercise uses `uv run --locked --env-file ../.env python -m app.cli.support_exercise`.
+See the [evaluation results and setup](docs/PERFORMANCE.md#phase-7-evaluation-december-23-2026).

@@ -1,11 +1,11 @@
 # Phase status
 
-## Phase 7 implementation present; live verification pending - December 23, 2026
+## Phase 7 implemented and verified locally — December 23, 2026
 
 - Implemented customer support and admin delay inspection with authorized, consistent PostgreSQL snapshots, existing batch-aware tracking ETA, five bounded tools, evidence classification, optional genuine OpenAI-compatible function calling and a deterministic factual renderer.
-- Local checks: 180 unit tests passed, 93 integration tests deselected. Strict mypy, Ruff, locked dependency check/sync, Compose configuration and actionlint passed. Synthetic support evaluation matched all 21 expected status, classification, ETA/grounding, allowlist and fallback cases; mock protocol tests are not a live LLM evaluation.
-- Added real-service lifecycle, authorization, admin privacy and batch ETA regression assertions. PostgreSQL and Redis remain unreachable from the executor; live Phase 7 integration, migration drift, Docker smoke, provider smoke and real HTTP walkthrough remain pending.
-- Phase 6 corrective commit 3a3a770 hosted Backend CI run 51391280827 completed successfully. Phase 6 live bonus demonstrations and combined workload remain pending; no live bonus results are claimed.
+- The local suite passed 279 tests with 90% branch-enabled support coverage. After the order timeline switched to the existing outbox, 41 targeted support and Phase 6 regression tests passed. Ruff, strict mypy, dependency checks, actionlint and Alembic drift checks also passed.
+- The real HTTP exercise passed all 30 cases against PostgreSQL and Redis, with zero unauthorized disclosures in six denial cases. A replacement rider accepted after a genuine 30-second expiry, and support agreed with tracking through movement, pickup and delivery. The API, worker and publisher are running locally on the cached-runtime smoke image. The registry TLS timeout still blocks a standard image build. Live provider verification awaits an authorized key. [Measurements](PERFORMANCE.md#phase-7-evaluation-december-23-2026)
+- Phase 6 corrective commit `3a3a770` passed hosted CI. Local automated batching, surge and distributed rate-limit regressions also passed. The standalone live bonus demonstrations and combined workload remain pending. [Phase 6 CI](https://github.com/YashasviJadav03/tomato-live/actions/runs/51391280827)
 - Phase 8 handoff: simulator, measured 200-order/100-rider and configurable 300-order/100-rider workload, invariants and latency; integrate support evaluation against real order data before final submission.
 
 ## Phase 6 implementation present; live verification pending - December 23, 2026

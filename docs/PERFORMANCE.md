@@ -209,7 +209,7 @@ uv run --locked --env-file ../.env pytest -m integration
 Remove-Item Env:TOMATO_RUN_INTEGRATION
 ```
 
-The HTTP test drives real evaluation actors, signed mock payments, dispatch and acceptance, route/SSE privacy and delivery recomputation. The pressure tests exercise reservations, zero supply and expanded radius. The Redis tests use two independent clients and two HTTP API instances with isolated prefixes. They were added but not executed in the current environment. Run using a clean dedicated test database.
+The HTTP test drives real evaluation actors, signed mock payments, dispatch and acceptance, route/SSE privacy and delivery recomputation. The pressure tests exercise reservations, zero supply and expanded radius. The Redis tests use two independent clients and two HTTP API instances with isolated prefixes. These automated regressions passed during Phase 7 using a dedicated local database. Standalone bonus demonstrations remain pending.
 
 Use the existing Phase 4B fulfillment and Phase 5 tracking workload commands with all three flags enabled. Compare first-offer latency against the recorded 10.27 s Phase 4B p99; report actual route classifications and savings from dispatch events, GPS/SSE latency, pressure query_ms, capacity violations, duplicate assignments, unexpected 429s/errors and resource usage. The full combined workload, live query EXPLAIN and cost measurements remain pending. No performance gain or regression result is claimed.
 
@@ -224,8 +224,44 @@ Redis or provider inference and are not production latency estimates.
 The fixture cases include adversarial prompts and terminal, unassigned,
 stale-rider, demand and ETA conditions. Mocked HTTP provider protocol tests
 exercise real orchestration code, invalid/unknown arguments, hallucinated
-status/ETA, quota and timeout handling. No real-provider accuracy or latency
-is claimed. Real-service authorization, shared rate limiting, batch-aware ETA,
-full lifecycle demonstrations and migration drift need hosted or local services;
-unauthorized disclosure count for live requests is not measured in this run.
-Repeat using backend/support_eval.py and tests/unit/test_support.py.
+status and ETA, quota, malformed responses and timeouts. Repeat using
+`backend/support_eval.py` and `tests/unit/test_support.py`.
+
+### Real HTTP evaluation
+
+An isolated Compose API, dispatch worker and publisher used the real PostgreSQL
+and Redis services with the provider disabled. The 30 cases yielded 22/22
+matches for status, delay category, grounded ETA and order ID, exact tool sets,
+and fallback mode. Both clarification cases passed, and all six access or
+validation denials returned their expected HTTP codes. The exercise observed
+zero unauthorized disclosures or unsupported claims in the checked status,
+ETA and refund assertions.
+
+HTTP p50/p95/p99 for the 22 factual responses in the final run were **22.49 / 73.83 / 147.66 ms**.
+This includes local transport, authentication, quota checks and database reads.
+A real offer expired after **30.00 s**. The replacement rider's support ETA
+matched tracking at **213 s** on assignment, **144 s** after movement, and
+**24 s** after pickup. Delivery then returned zero. Live model measurements
+remain pending an authorized provider key.
+
+The ordinary image build hit a registry TLS timeout. The smoke used a cached
+Linux runtime layer with the current source and locked pure-Python HTTPX
+dependencies. Standard image rebuild verification remains pending. For
+reproduction with a registry available, build the image from the repository
+root and run the exercise on a fresh isolated database:
+
+```powershell
+docker compose up -d --wait postgres redis
+docker compose build api
+docker compose exec -T postgres createdb -U tomato_live -T template0 tomato_support_bench
+docker compose run --rm --no-deps -e POSTGRES_DB=tomato_support_bench migrate
+docker compose run --rm -d --no-deps --name tomato-7-api -p 127.0.0.1:18009:8000 -e POSTGRES_DB=tomato_support_bench -e ENABLE_EVAL_ACTORS=true -e SUPPORT_PROVIDER=disabled -e RATE_LIMIT_SUPPORT=100 -e RATE_LIMIT_NAMESPACE=tomato-phase7-exercise api
+docker compose run --rm -d --no-deps --name tomato-7-worker -e POSTGRES_DB=tomato_support_bench worker
+docker compose run --rm -d --no-deps --name tomato-7-publisher -e POSTGRES_DB=tomato_support_bench publisher
+Set-Location backend
+$env:POSTGRES_DB = 'tomato_support_bench'
+$env:API_PORT = '18009'
+uv run --locked --env-file ../.env python -m app.cli.support_exercise
+Remove-Item Env:POSTGRES_DB,Env:API_PORT
+docker stop tomato-7-api tomato-7-worker tomato-7-publisher
+```

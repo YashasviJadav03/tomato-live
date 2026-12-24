@@ -263,7 +263,7 @@ GPS updates persist only the latest point and revision. Redis carries no coordin
 
 The baseline ETA uses spherical geodesic lengths, a configurable road multiplier and constant speed, plus pickup handling before collection. It expresses estimate provenance and reports unavailable ETA for a stale rider. A browser frontend can use streaming fetch with a bearer header and reconnect from a durable cursor.
 
-Each API process has a PostgreSQL pool ceiling of 15 and shares one Redis Pub/Sub subscription across its streams. Dispatch workers retain four PostgreSQL connections each by default and the publisher uses one. One API, two workers and one publisher therefore have a combined ceiling of 24 PostgreSQL connections before migration and operator clients. Rate limiting and AI support remain planned.
+Each API process has a PostgreSQL pool ceiling of 15 and shares one Redis Pub/Sub subscription across its streams. Dispatch workers retain four PostgreSQL connections each by default and the publisher uses one. One API, two workers and one publisher therefore have a combined ceiling of 24 PostgreSQL connections before migration and operator clients.
 
 ## Trade-offs and scaling
 
@@ -291,11 +291,14 @@ answer may become stale as the order changes, so the tracking stream remains
 authoritative for ongoing updates.
 
 Five allowlisted no-argument tools expose only bounded safe views of that
-snapshot: get_order_details, get_order_timeline (20 status records and 20 offers),
+snapshot: get_order_details, get_order_timeline (20 allowlisted outbox events and 20 offers),
 get_rider_location (assigned/online/last seen, no coordinates), get_delivery_eta
 (tracking result and quality), get_delay_reason (classification/evidence). A tool
-context is created only after authorization; model arguments cannot choose users,
-order IDs, queries, URLs or mutations. Tools report actual invocations, including
+context is created only after authorization. Model arguments cannot choose users,
+order IDs, queries, URLs or mutations. The provider receives server-generated intent
+cues and the limited result for each tool it calls. The application retains the raw
+question and logs only allowlisted tool names, the outcome mode and error types.
+Tools report actual invocations, including
 server-requested core facts. The deterministic and model paths share the same
 facts. The model may select status, eta or delay only; strict output parsing
 rejects any factual prose or extra fields and a deterministic renderer emits all
@@ -309,5 +312,6 @@ pending offer takes precedence over historical expiry/pressure explanations;
 expired offers then take precedence over measured HIGH pressure. Stale or
 missing rider GPS is telemetry evidence, not proof of missed delivery. A
 configurable default 120-second unassigned READY threshold flags internal
-dispatch waiting; current ETA is not a contractual deadline. Terminal status
+dispatch waiting. The duration is measured from the latest lifecycle timestamp.
+Terminal status
 takes precedence. Batch routing alone never implies delay.

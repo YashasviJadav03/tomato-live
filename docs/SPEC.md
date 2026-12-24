@@ -317,7 +317,8 @@ Token bucket defaults below are burst capacity and refill per 60 seconds, not a 
 | Offer acceptance | 60 | Verified actor |
 | Order creation | 120 | Verified actor |
 | Order status | 240 | Verified actor |
-| Reads (orders, auth/me, rider route, admin pressure) | 600 | Verified actor |
+| Reads (orders, auth/me, rider route, admin pressure and order delay) | 600 | Verified actor |
+| Customer support | 10 | Verified actor |
 | SSE connection initiation | 60 | Verified actor |
 | Login | 10 | Trusted peer source |
 | Evaluation provisioning | 20 | Trusted peer source |
@@ -331,17 +332,18 @@ POST /api/support/ask (customer only) and GET /api/admin/orders/{id}/delay
 (admin only) implement M7. The documented response names and tool names are
 project decisions, not evaluator-specified details. Request schema: optional
 order_id UUID, question (message alias) with 1–512 characters, nonblank,
-no extra fields. A single identifiable UUID or unique active owned order may be
-resolved; conflicting/multiple/no matches require clarification. Explicit
-unowned or missing order returns concealed 404. No additional customer key.
+no extra fields. An explicit UUID selects the order. Without it, a single
+identifiable UUID or unique active owned order may be resolved. Multiple or no
+matches require clarification. An unowned or missing selected order returns 404.
 
 The response mode is llm_tools only after successful provider tool invocation
 and intent parsing, deterministic_fallback otherwise, or clarification with
 grounded=false and nullable order fields. Safe snapshot evidence includes
-order status/payment, assignment/freshness, ETA quality, observed time, stage
+order status/payment, assignment state and freshness, ETA quality, observed time, stage
 duration, expired/pending offers, dispatch attempts and measured local pressure.
 The admin path shares the classification without exposing coordinates.
-No tool can mutate application state. No provider access without successful
-Redis quota debit; failure of Redis preserves deterministic answers.
+Provider calls require a successful Redis quota debit. A Redis outage preserves
+deterministic answers. The provider receives coarse intent cues and scoped tool
+results, and the server renders the answer.
 The default provider is disabled. See README and architecture for configuration,
 grounding contract, thresholds and limitations.

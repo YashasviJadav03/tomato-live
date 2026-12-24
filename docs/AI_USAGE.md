@@ -45,3 +45,9 @@ ran local lint/type/unit and synthetic checks and queried hosted Phase 6 CI.
 No actual provider key was used; provider protocol tests are mocked.
 No human-run verification, live provider evaluation or external deployment
 was recorded.
+
+Codex followed up with a repeatable real-HTTP evaluation, verified the local
+PostgreSQL and Redis services, exercised the genuine offer deadline, and hardened
+the provider boundary so free-form questions stay in the application. Model tool
+protocol and error paths were tested with mocks. The local Docker exercise used
+a cached runtime base after the registry build hit a TLS timeout.
