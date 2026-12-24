@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
+from app.dispatch.models import AssignmentState
 from app.orders.policy import OrderStatus, PaymentStatus
 
 
@@ -37,6 +38,7 @@ class Evidence(BaseModel):
     observed_at: datetime
     stage_seconds: int
     assigned: bool
+    assignment_state: AssignmentState | None = None
     rider_online: bool | None
     rider_last_seen_at: datetime | None
     eta_seconds: int | None

@@ -12,8 +12,10 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from pydantic import SecretStr
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import delete, event, func, select, text
 from sqlalchemy.orm import InstrumentedAttribute, Session
 from sqlalchemy.orm.unitofwork import UOWTransaction
@@ -33,6 +35,8 @@ from app.orders.models import (
     OrderStatusHistory,
 )
 from app.payments.models import PaymentEvent
+from app.support.provider import Intent, OpenAICompatible
+from app.support.tools import ToolContext
 
 pytestmark = [
     pytest.mark.integration,
@@ -55,6 +59,7 @@ DEPENDENTS = (
 
 @dataclass
 class Scenario:
+    app: FastAPI
     client: AsyncClient
     resources: Resources
     secret: bytes
@@ -157,7 +162,7 @@ async def scenario() -> AsyncIterator[Scenario]:
         ids = {role: UUID(record["id"]) for role, record in actors.items()}
         tokens = {role: str(record["token"]) for role, record in actors.items()}
         try:
-            yield Scenario(client, resources, secret.encode(), logs, ids, tokens)
+            yield Scenario(app, client, resources, secret.encode(), logs, ids, tokens)
         finally:
             async with resources.sessions.begin() as session:
                 orders = list(
@@ -672,3 +677,51 @@ async def test_support_owned_order_and_lifecycle(scenario: Scenario) -> None:
         endpoint, json={"question": "Where is my order?"}, headers=scenario.auth("customer")
     )
     assert result.json()["response_mode"] == "clarification"
+
+
+async def test_support_provider_requires_ownership_and_redis_quota(
+    scenario: Scenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order_id = await new_order(scenario)
+    assert (await scenario.payment(order_id, uuid4().hex)).status_code == 200
+    settings = cast(Settings, scenario.app.state.settings)
+    scenario.app.state.settings = settings.model_copy(
+        update={
+            "support_provider": "openai_compatible",
+            "support_api_key": SecretStr(token_urlsafe(20)),
+            "rate_limit_support": 1,
+        }
+    )
+    requests: list[UUID] = []
+
+    async def select(self: OpenAICompatible, question: str, context: ToolContext) -> Intent:
+        requests.append(context.order_id)
+        context.invoke("get_order_details")
+        events = cast(list[dict[str, str | None]], context.invoke("get_order_timeline")["events"])
+        assert [(event["type"], event["status"]) for event in events] == [
+            ("payment.succeeded", None),
+            ("order.placed", "PLACED"),
+        ]
+        assert all(event["at"] and set(event) == {"type", "status", "at"} for event in events)
+        return "status"
+
+    monkeypatch.setattr(OpenAICompatible, "select", select)
+    endpoint = "/api/support/ask"
+    body = {"order_id": order_id, "question": "Where is my order?"}
+    forbidden = await scenario.client.post(
+        endpoint, json=body, headers=scenario.auth("other_customer")
+    )
+    assert forbidden.status_code == 404 and not requests
+    granted = await scenario.client.post(endpoint, json=body, headers=scenario.auth("customer"))
+    assert granted.status_code == 200 and granted.json()["response_mode"] == "llm_tools"
+    limited = await scenario.client.post(endpoint, json=body, headers=scenario.auth("customer"))
+    assert limited.status_code == 429 and limited.headers["Retry-After"]
+
+    async def fail_eval(*args: object, **kwargs: object) -> int:
+        raise RedisConnectionError("fixture outage")
+
+    monkeypatch.setattr(scenario.resources.redis, "eval", fail_eval)
+    fallback = await scenario.client.post(endpoint, json=body, headers=scenario.auth("customer"))
+    assert fallback.status_code == 200
+    assert fallback.json()["response_mode"] == "deterministic_fallback"
+    assert requests == [UUID(order_id)]

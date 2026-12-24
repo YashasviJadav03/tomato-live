@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from typing import Annotated, cast
 from uuid import UUID
 
@@ -40,7 +41,9 @@ async def ask(
         provider = OpenAICompatible(
             settings, cast(asyncio.Semaphore, request.app.state.support_slots)
         )
-    return await answer(body.question, context, provider)
+    return await answer(
+        body.question, context, provider, logger=cast(logging.Logger, request.app.state.logger)
+    )
 
 
 @router.get("/api/admin/orders/{id}/delay")

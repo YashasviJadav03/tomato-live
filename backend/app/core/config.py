@@ -82,6 +82,24 @@ class Settings(BaseSettings):
     eval_max_customers: int = Field(default=1000, ge=1, le=5000)
     eval_max_capacity: int = Field(default=20, ge=1, le=1000)
 
+    @field_validator("support_base_url")
+    @classmethod
+    def validate_support_base_url(cls, value: str) -> str:
+        url = urlsplit(value)
+        local_http = url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (
+            (url.scheme != "https" and not local_http)
+            or not url.hostname
+            or url.username is not None
+            or url.password is not None
+            or url.query
+            or url.fragment
+            or any(character.isspace() for character in value)
+        ):
+            raise ValueError("Support provider requires an HTTPS URL or loopback HTTP")
+        _ = url.port
+        return value.rstrip("/")
+
     @field_validator("cors_origins")
     @classmethod
     def validate_origins(cls, origins: tuple[str, ...]) -> tuple[str, ...]:

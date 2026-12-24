@@ -12,7 +12,7 @@ from app.core.config import Settings
 from app.core.errors import PublicError
 from app.dispatch.models import OfferStatus, RiderOffer
 from app.dispatch.pressure import measure_pressure
-from app.orders.models import DispatchJob, Order, OrderStatusHistory
+from app.orders.models import DispatchJob, Order, OrderEvent
 from app.orders.policy import OrderStatus
 from app.support.classification import classify
 from app.support.schemas import Delay, Evidence
@@ -25,6 +25,15 @@ TOOLS = {
     "get_delivery_eta": "Read the existing tracking ETA and its quality.",
     "get_delay_reason": "Read operational classification and supporting evidence.",
 }
+TIMELINE_EVENTS = (
+    "order.placed",
+    "order.status_changed",
+    "payment.succeeded",
+    "dispatch.offer_created",
+    "dispatch.offer_accepted",
+    "dispatch.offer_expired",
+    "dispatch.offer_revoked",
+)
 
 
 class ToolArguments(BaseModel):
@@ -112,6 +121,7 @@ async def load_context(
         observed_at=now,
         stage_seconds=max(0, int((now - start).total_seconds())),
         assigned=snap.rider_id is not None,
+        assignment_state=snap.assignment_state,
         rider_online=snap.rider_online,
         rider_last_seen_at=snap.location_timestamp,
         eta_seconds=snap.eta_seconds,
@@ -125,10 +135,12 @@ async def load_context(
     )
     delay = classify(evidence, settings.support_dispatch_delay_seconds)
     history = (
-        await session.scalars(
-            select(OrderStatusHistory)
-            .where(OrderStatusHistory.order_id == order.id)
-            .order_by(OrderStatusHistory.version.desc())
+        await session.execute(
+            select(
+                OrderEvent.event_type, OrderEvent.occurred_at, OrderEvent.payload["status"].astext
+            )
+            .where(OrderEvent.order_id == order.id, OrderEvent.event_type.in_(TIMELINE_EVENTS))
+            .order_by(OrderEvent.version.desc())
             .limit(20)
         )
     ).all()
@@ -145,6 +157,7 @@ async def load_context(
             "status": snap.status.value,
             "payment_status": order.payment_status.value,
             "assigned": evidence.assigned,
+            "assignment_state": evidence.assignment_state,
             "created_at": iso(order.created_at),
             "accepted_at": iso(order.accepted_at),
             "ready_at": iso(order.ready_at),
@@ -153,7 +166,10 @@ async def load_context(
             "cancelled_at": iso(order.cancelled_at),
         },
         "get_order_timeline": {
-            "events": [{"status": h.new_status.value, "at": iso(h.occurred_at)} for h in history],
+            "events": [
+                {"type": kind, "at": iso(occurred_at), "status": status}
+                for kind, occurred_at, status in history
+            ],
             "offers": [{"status": o.status.value, "expires_at": iso(o.expires_at)} for o in offers],
             "expired_offers": evidence.expired_offers,
             "dispatch_attempts": evidence.dispatch_attempts,

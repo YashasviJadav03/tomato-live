@@ -119,7 +119,16 @@ def test_arguments_and_threshold() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "failure",
-    ["unknown", "unauthorized", "hallucinated_status", "hallucinated_eta", "quota", "timeout"],
+    [
+        "unknown",
+        "unauthorized",
+        "hallucinated_status",
+        "hallucinated_eta",
+        "quota",
+        "timeout",
+        "unavailable",
+        "malformed",
+    ],
 )
 async def test_provider_fallback(monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
     import asyncio
@@ -132,6 +141,12 @@ async def test_provider_fallback(monkeypatch: pytest.MonkeyPatch, failure: str) 
         calls += 1
         if failure == "quota":
             return httpx.Response(429, request=httpx.Request("POST", "https://example.test"))
+        if failure == "unavailable":
+            return httpx.Response(503, request=httpx.Request("POST", "https://example.test"))
+        if failure == "malformed":
+            return httpx.Response(
+                200, json={"choices": []}, request=httpx.Request("POST", "https://example.test")
+            )
         if failure == "timeout":
             raise httpx.ReadTimeout("timeout")
         if calls == 1:
@@ -172,6 +187,8 @@ async def test_actual_tool_protocol_with_mock_transport(monkeypatch: pytest.Monk
         nonlocal calls
         message: dict[str, Any]
         calls += 1
+        assert kwargs["json"]["messages"][1]["content"] == "Support topics: delay"
+        assert "Private Road" not in str(kwargs["json"])
         if calls == 1:
             message = {
                 "tool_calls": [
@@ -194,8 +211,23 @@ async def test_actual_tool_protocol_with_mock_transport(monkeypatch: pytest.Monk
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
     settings = Settings.model_validate({"postgres_password": "test", "support_api_key": "test"})
     result = await answer(
-        "Why?", context("READY", {}), OpenAICompatible(settings, asyncio.Semaphore(1))
+        "Why is my delivery late? My address is 12 Private Road.",
+        context("READY", {}),
+        OpenAICompatible(settings, asyncio.Semaphore(1)),
     )
     assert calls == 2
     assert result.response_mode == "llm_tools"
     assert result.tools_used[0] == "get_order_timeline"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.test/v1",
+        "https://user@example.test/v1",
+        "https://example.test/v1?secret=value",
+    ],
+)
+def test_insecure_provider_urls_rejected(url: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings.model_validate({"postgres_password": "test", "support_base_url": url})
