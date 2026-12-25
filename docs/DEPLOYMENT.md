@@ -41,7 +41,7 @@ can pull anonymously.
 ## First deployment
 
 1. Point the hostname's A record to the VPS. Publish an AAAA record only if
-   IPv6 is routed and the host firewall permits it. Expose TCP 80/443 and
+   IPv6 is routed, the proxy ports are bound on IPv6 and the firewall permits it. Expose TCP 80/443 and
    restrict SSH to approved access. Keep the Docker daemon and data ports
    private. DNS and TCP 80/443 allow automatic public certificate issuance
    and renewal. [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https)
@@ -50,7 +50,8 @@ can pull anonymously.
    `(umask 077; touch .env.production)` and edit it locally on the host.
    Use single-quoted dotenv values for literals containing a dollar sign
    and confirm the configured evaluator value without echoing it.
-3. Run `bash deploy/release.sh` from the repository root. It pulls images
+3. Run `bash deploy/release.sh --check` from the repository root to validate
+   the digest and configuration, then run `bash deploy/release.sh`. It pulls images
    before stopping writers, starts healthy data services, and gates
    application startup on the one-shot Alembic container. Its digest check
    rejects tag-only release references. A schema error leaves writers
@@ -59,7 +60,7 @@ can pull anonymously.
    `/openapi.json`, then run the release smoke below. Keep the instance and
    services running through January 31, 2027.
 
-Required production variables:
+Configure these production variables.
 
 | Variable | Value |
 | --- | --- |
@@ -105,10 +106,15 @@ enable the already integrated model, set `SUPPORT_PROVIDER=openai_compatible`,
 host environment file and recreate the API. Rotate a failed or exposed key
 at the provider before replacing it. When a provider fails, the API retains
 its grounded database response and reports deterministic fallback.
+The production Compose default model, `openai/gpt-oss-120b`, is a listed
+tool-capable option on Groq's developer tier. Confirm access for the key's
+project before enabling it.
+[Groq models](https://console.groq.com/docs/models) ·
+[Groq tool support](https://console.groq.com/docs/tool-use/overview)
 
 Run from an external client using a read into the process environment so
 the value stays out of history. Set the public URL and exact release revision
-before running:
+before running the smoke.
 
 ```bash
 read -rsp 'Evaluator webhook secret: ' PAYMENT_WEBHOOK_SECRET; echo

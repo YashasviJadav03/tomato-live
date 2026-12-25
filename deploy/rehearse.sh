@@ -31,6 +31,12 @@ cleanup() {
 trap cleanup EXIT
 
 "${compose[@]}" config --quiet
+test_digest=$(printf '%064d' 0)
+BACKEND_IMAGE="ghcr.io/example/backend@sha256:$test_digest" bash deploy/release.sh --check
+if bash deploy/release.sh --check; then
+    printf 'Production preflight accepted a mutable image tag.\n' >&2
+    exit 1
+fi
 "${compose[@]}" up -d --wait --wait-timeout 150
 for _ in $(seq 1 20); do
     if "${compose[@]}" cp caddy:/data/caddy/pki/authorities/local/root.crt \

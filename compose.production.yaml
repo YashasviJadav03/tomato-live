@@ -120,7 +120,7 @@ services:
       POSTGRES_MAX_OVERFLOW: "4"
       POSTGRES_POOL_TIMEOUT_SECONDS: "5"
       SUPPORT_PROVIDER: ${SUPPORT_PROVIDER:-disabled}
-      SUPPORT_MODEL: ${SUPPORT_MODEL:-llama-3.3-70b-versatile}
+      SUPPORT_MODEL: ${SUPPORT_MODEL:-openai/gpt-oss-120b}
       SUPPORT_BASE_URL: ${SUPPORT_BASE_URL:-https://api.groq.com/openai/v1}
       SUPPORT_API_KEY: ${SUPPORT_API_KEY:-}
     mem_limit: 512m
