@@ -1238,17 +1238,46 @@ async def test_delivery_rolls_back_order_actor_capacity_and_history(
 async def test_bonus_surge_expands_radius_and_tracks_reserved_supply(
     dispatch: DispatchFixture,
 ) -> None:
-    (far,) = await dispatch.make_riders([1], offsets=[0.075])
+    far, farther = await dispatch.make_riders([1, 1], offsets=[0.075, 0.085])
+    admin = uuid4()
+    dispatch.riders.append(admin)
+    password_hash = await hash_password(token_urlsafe(24))
+    async with dispatch.resources.sessions.begin() as session:
+        await session.execute(
+            insert(Actor).values(
+                id=admin,
+                role=ActorRole.ADMIN,
+                email=f"{admin}@example.invalid",
+                password_hash=password_hash,
+            )
+        )
+    path = "/api/admin/dispatch/pressure?lat=23.0225&lng=72.5714"
+    headers = dispatch.token(admin, ActorRole.ADMIN)
+    normal = await dispatch.client.get(path, headers=headers)
+    assert normal.status_code == 200 and normal.json()["surge_level"] == "NORMAL"
+    assert normal.json()["retry_seconds"] == 2
     (order,) = await dispatch.make_orders(1)
-    async with dispatch.resources.sessions() as session:
-        before = await measure_pressure(session, dispatch.settings, CENTER)
-    assert before.waiting_orders == 1 and before.available_slots == 0
-    assert before.surge_level == "HIGH" and before.effective_radius_meters == 10000
+    high = await dispatch.client.get(path, headers=headers)
+    assert high.status_code == 200
+    before = high.json()
+    assert before["waiting_orders"] == 1 and before["available_slots"] == 0
+    assert before["surge_level"] == "HIGH" and before["effective_radius_meters"] == 10000
+    assert before["retry_seconds"] == 1
     assert (await dispatch.work()).rider_id == far
+    selected = await dispatch.client.get(f"/api/riders/{far}/offers", headers=dispatch.token(far))
+    assert selected.json()["offers"][0]["order_id"] == str(order)
+    assert (
+        await dispatch.client.get(f"/api/riders/{farther}/offers", headers=dispatch.token(farther))
+    ).json()["offers"] == []
     async with dispatch.resources.sessions() as session:
         after = await measure_pressure(session, dispatch.settings, CENTER)
     assert after.waiting_orders == 0 and after.surge_level == "NORMAL"
-    print("Pressure before/after:", before.model_dump_json(), after.model_dump_json())
+    print(
+        "HTTP pressure normal/high and reserved supply:",
+        normal.json(),
+        before,
+        after.model_dump_json(),
+    )
 
 
 async def test_bonus_pressure_reservations_expiry_and_inactive_riders(

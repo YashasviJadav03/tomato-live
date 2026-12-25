@@ -556,6 +556,17 @@ async def test_expiry_deactivation_and_reconciliation_without_redis(scenario: Sc
             update={"redis_port": closed_socket.getsockname()[1]}
         )
         async with network(settings) as peer:
+            blocked = await peer.client.post(
+                "/api/eval/actors",
+                json={
+                    "riders": 1,
+                    "restaurants": 1,
+                    "customers": 1,
+                    "near": CENTER,
+                    "rider_capacity": 1,
+                },
+            )
+            assert blocked.status_code == 503 and blocked.headers["Retry-After"]
             await ping(api.client, rider, 0.01)
             await scenario.ready(order)
             await scenario.assign(order, rider)
@@ -595,13 +606,14 @@ async def anext_until_closed(events: AsyncIterator[Event]) -> None:
         await anext(events)
 
 
-async def test_bonus_batching_http_and_private_eta(scenario: Scenario) -> None:
+@pytest.mark.parametrize("compatible", [True, False])
+async def test_bonus_batching_http_and_private_eta(scenario: Scenario, compatible: bool) -> None:
     client = scenario.server.client
     rider = scenario.actors.riders[0]
     first_owner, second_owner = scenario.actors.customers
     restaurant = scenario.actors.restaurants[0]
     orders = []
-    for owner, offset in ((first_owner, 0.02), (second_owner, 0.021)):
+    for owner, offset in ((first_owner, 0.02), (second_owner, 0.021 if compatible else -0.021)):
         created = await client.post(
             "/api/orders",
             headers={**auth(owner), "Idempotency-Key": uuid4().hex},
@@ -635,8 +647,32 @@ async def test_bonus_batching_http_and_private_eta(scenario: Scenario) -> None:
         response = await client.get(route_path, headers=auth(rider))
         assert response.status_code == 200
         route = response.json()
-        assert route["classification"] == "BATCHED"
         assert route["active_assignment_count"] == 2
+        sequence = [
+            (stop["kind"], "A" if stop["order_id"] == str(first) else "B")
+            for stop in route["stops"]
+        ]
+        for label in ("A", "B"):
+            assert sequence.index(("PICKUP", label)) < sequence.index(("DROPOFF", label))
+        baseline = route["baseline_distance_meters"]
+        saved = route["distance_saved_meters"]
+        print(
+            "HTTP route",
+            route["classification"],
+            sequence,
+            {
+                "baseline_m": round(baseline, 2),
+                "planned_m": round(route["total_distance_meters"], 2),
+                "saved_m": round(saved, 2),
+                "saved_percent": round(100 * saved / baseline, 2),
+                "delay_a_s": route["additional_delay_seconds"][str(first)],
+                "eta_a_s": route["eta_seconds"][str(first)],
+            },
+        )
+        if not compatible:
+            assert route["classification"] == "SEQUENTIAL" and saved == 0
+            return
+        assert route["classification"] == "BATCHED"
         assert route["distance_saved_meters"] > 0
         assert route["additional_delay_seconds"][str(first)] <= 180
         assert (await client.get(route_path, headers=auth(first_owner))).status_code == 403
@@ -676,8 +712,6 @@ async def test_bonus_batching_http_and_private_eta(scenario: Scenario) -> None:
     assert support.status_code == 200
     assert support.json()["status"] == "DELIVERED"
     assert support.json()["eta_seconds"] == 0
-
-    print("HTTP estimated batch route:", route)
 
 
 async def test_bonus_rate_limit_shared_http(scenario: Scenario) -> None:
