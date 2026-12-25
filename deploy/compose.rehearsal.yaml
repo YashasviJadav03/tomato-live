@@ -1,0 +1,4 @@
+services:
+  caddy:
+    volumes:
+      - ./deploy/Caddyfile.rehearsal:/etc/caddy/Caddyfile:ro

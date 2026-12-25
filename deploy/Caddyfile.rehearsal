@@ -1,0 +1,8 @@
+{
+	admin off
+}
+
+localhost {
+	tls internal
+	import /etc/caddy/tomato-proxy.caddy
+}

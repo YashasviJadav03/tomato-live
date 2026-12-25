@@ -64,7 +64,7 @@ async def place(
     return UUID(created.json()["id"])
 
 
-async def pay(client: AsyncClient, order_id: UUID, secret: bytes) -> None:
+def signed_payment(order_id: UUID, secret: bytes) -> tuple[bytes, str]:
     raw = json.dumps(
         {
             "id": uuid4().hex,
@@ -74,13 +74,17 @@ async def pay(client: AsyncClient, order_id: UUID, secret: bytes) -> None:
     ).encode()
     stamp = str(int(time()))
     digest = hmac.digest(secret, stamp.encode() + b"." + raw, "sha256").hex()
+    return raw, f"t={stamp},v1={digest}"
 
+
+async def pay(client: AsyncClient, order_id: UUID, secret: bytes) -> None:
+    raw, signature = signed_payment(order_id, secret)
     require(
         await client.post(
             "/api/payments/webhook",
             content=raw,
             headers={
-                "X-Signature": f"t={stamp},v1={digest}",
+                "X-Signature": signature,
             },
         ),
         200,
