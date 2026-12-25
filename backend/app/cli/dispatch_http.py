@@ -42,6 +42,8 @@ async def place(
     client: AsyncClient,
     customer: IssuedActor,
     restaurant: IssuedActor,
+    *,
+    destination: dict[str, float] | None = None,
 ) -> UUID:
     created = require(
         await client.post(
@@ -50,7 +52,11 @@ async def place(
                 **auth(customer),
                 "Idempotency-Key": uuid4().hex,
             },
-            json={"restaurant_id": str(restaurant.id), "delivery_location": CENTER, "total": 100},
+            json={
+                "restaurant_id": str(restaurant.id),
+                "delivery_location": CENTER if destination is None else destination,
+                "total": 100,
+            },
         ),
         201,
         "Create order",
