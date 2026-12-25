@@ -1,0 +1,41 @@
+name: Backend release image
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.26"
+      - name: Build clean linux/amd64 release
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/backend:${GITHUB_SHA}"
+          docker build --pull --no-cache --platform linux/amd64 \
+            --build-arg "RELEASE_SHA=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$image" backend
+          printf 'IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
+      - name: Verify production image through local HTTPS and test restore
+        run: bash deploy/rehearse.sh "$IMAGE" "$GITHUB_SHA"
+      - name: Publish the verified image
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker push "$IMAGE"
+          digest="$(docker image inspect "$IMAGE" --format '{{index .RepoDigests 0}}')"
+          [[ $digest =~ @sha256:[0-9a-f]{64}$ ]]
+          printf 'Verified release image: `%s`\n' "$digest" >> "$GITHUB_STEP_SUMMARY"
