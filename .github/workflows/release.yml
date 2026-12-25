@@ -33,9 +33,20 @@ jobs:
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
-          docker push "$IMAGE"
-          digest="$(docker image inspect "$IMAGE" --format '{{index .RepoDigests 0}}')"
-          [[ $digest =~ @sha256:[0-9a-f]{64}$ ]]
-          printf 'Verified release image: `%s`\n' "$digest" >> "$GITHUB_STEP_SUMMARY"
+          for attempt in 1 2 3; do
+            if docker image push --platform linux/amd64 "$IMAGE"; then
+              break
+            fi
+            if [[ $attempt == 3 ]]; then
+              exit 1
+            fi
+            sleep "$((5 * attempt))"
+          done
+          digest="$(docker buildx imagetools inspect "$IMAGE" | awk '$1 == "Digest:" {print $2}')"
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          release="${IMAGE%:*}@$digest"
+          printf 'Verified release image: %s\n' "$release"
+          printf 'Verified release image: `%s`\n' "$release" >> "$GITHUB_STEP_SUMMARY"
