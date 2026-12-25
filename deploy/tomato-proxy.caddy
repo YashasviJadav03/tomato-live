@@ -1,0 +1,8 @@
+# Caddy flushes text/event-stream immediately. Keep compression and stream timeouts unset.
+reverse_proxy api:8000 {
+	header_up X-Forwarded-For {http.request.remote.host}
+	transport http {
+		dial_timeout 3s
+		response_header_timeout 20s
+	}
+}

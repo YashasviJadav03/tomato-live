@@ -1,0 +1,9 @@
+{
+	admin off
+	email {$ACME_EMAIL}
+	grace_period 15s
+}
+
+https://{$PUBLIC_HOST} {
+	import /etc/caddy/tomato-proxy.caddy
+}

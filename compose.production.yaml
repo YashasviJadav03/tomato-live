@@ -1,0 +1,185 @@
+name: tomato-live-production
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-database: &database
+  POSTGRES_HOST: postgres
+  POSTGRES_DB: tomato_live
+
+x-runtime-env: &runtime-env
+  <<: *database
+  POSTGRES_USER: tomato_app
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set the runtime database password}
+  REDIS_HOST: redis
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?Set the Redis password}
+  ENABLE_ROUTE_BATCHING: "true"
+  ENABLE_SURGE_DISPATCH: "true"
+  ENABLE_RATE_LIMITING: "true"
+
+x-backend: &backend
+  image: ${BACKEND_IMAGE:?Set the immutable backend release image}
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging: *logging
+  networks: [data]
+
+x-runtime: &runtime
+  <<: *backend
+  restart: unless-stopped
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgis/postgis:16-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tomato_live
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_BOOTSTRAP_PASSWORD:?Set the bootstrap database password}
+      MIGRATION_PASSWORD: ${MIGRATION_PASSWORD:?Set the migration database password}
+      APP_DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?Set the runtime database password}
+    command: [postgres, -c, shared_buffers=256MB, -c, max_connections=50]
+    shm_size: 256m
+    mem_limit: 1536m
+    stop_grace_period: 60s
+    logging: *logging
+    networks: [data]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./deploy/init-roles.sql:/docker-entrypoint-initdb.d/20_tomato_roles.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set the Redis password}
+    command:
+      - sh
+      - -ec
+      - exec docker-entrypoint.sh redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --appendfsync everysec --maxmemory 192mb --maxmemory-policy noeviction
+    mem_limit: 384m
+    stop_grace_period: 30s
+    logging: *logging
+    networks: [data]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    <<: *backend
+    command: [alembic, upgrade, head]
+    environment:
+      <<: *database
+      POSTGRES_USER: tomato_migrator
+      POSTGRES_PASSWORD: ${MIGRATION_PASSWORD:?Set the migration database password}
+    mem_limit: 256m
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *runtime
+    # Only Caddy's fixed address on the dedicated edge network may forward peer metadata.
+    command:
+      - uvicorn
+      - app.main:create_app
+      - --factory
+      - --host=0.0.0.0
+      - --port=8000
+      - --proxy-headers
+      - --forwarded-allow-ips=172.30.95.2
+      - --no-access-log
+      - --no-server-header
+      - --timeout-graceful-shutdown=8
+    environment:
+      <<: *runtime-env
+      JWT_SECRET: ${JWT_SECRET:?Set a separate strong JWT secret}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?Set the exact evaluator secret}
+      ENABLE_EVAL_ACTORS: "true"
+      CORS_ORIGINS: ${CORS_ORIGINS:-[]}
+      POSTGRES_POOL_SIZE: "8"
+      POSTGRES_MAX_OVERFLOW: "4"
+      POSTGRES_POOL_TIMEOUT_SECONDS: "5"
+      SUPPORT_PROVIDER: ${SUPPORT_PROVIDER:-disabled}
+      SUPPORT_MODEL: ${SUPPORT_MODEL:-llama-3.3-70b-versatile}
+      SUPPORT_BASE_URL: ${SUPPORT_BASE_URL:-https://api.groq.com/openai/v1}
+      SUPPORT_API_KEY: ${SUPPORT_API_KEY:-}
+    mem_limit: 512m
+    stop_grace_period: 20s
+    networks: [edge, data]
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health/ready', timeout=5).close()"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 10s
+
+  worker:
+    <<: *runtime
+    command: [python, -m, app.dispatch.worker]
+    environment: *runtime-env
+    mem_limit: 256m
+    stop_grace_period: 60s
+
+  publisher:
+    <<: *runtime
+    command: [python, -m, app.realtime.publisher]
+    environment: *runtime-env
+    mem_limit: 192m
+    stop_grace_period: 30s
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?Set the public DNS hostname}
+      ACME_EMAIL: ${ACME_EMAIL:?Set the certificate contact email}
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${EDGE_BIND:-0.0.0.0}:${HTTP_PORT:-80}:80"
+      - "${EDGE_BIND:-0.0.0.0}:${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/tomato-proxy.caddy:/etc/caddy/tomato-proxy.caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    mem_limit: 192m
+    stop_grace_period: 25s
+    logging: *logging
+    networks:
+      edge:
+        ipv4_address: 172.30.95.2
+
+networks:
+  edge:
+    ipam:
+      config: [{subnet: 172.30.95.0/24}]
+  data:
+    internal: true
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  caddy-config:

@@ -3,7 +3,7 @@ from collections.abc import Awaitable, Callable
 from typing import Literal, cast
 
 from asyncpg import PostgresError
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from redis.exceptions import RedisError
@@ -57,7 +57,8 @@ async def probe(
 
 
 @router.get("/live")
-async def live() -> LivenessResponse:
+async def live(response: Response, settings: AppSettings) -> LivenessResponse:
+    response.headers["X-Tomato-Revision"] = settings.release_revision
     return LivenessResponse()
 
 

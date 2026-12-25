@@ -28,6 +28,15 @@ def make_engine(
                 },
             },
         )
+    pool_options = (
+        {
+            "pool_size": settings.postgres_pool_size,
+            "max_overflow": settings.postgres_max_overflow,
+            "pool_timeout": settings.postgres_pool_timeout_seconds,
+        }
+        if poolclass is None
+        else {}
+    )
     return create_async_engine(
         settings.database_url(),
         hide_parameters=True,
@@ -36,4 +45,5 @@ def make_engine(
         connect_args={"server_settings": {"application_name": application_name}}
         if application_name is not None
         else {},
+        **pool_options,
     )

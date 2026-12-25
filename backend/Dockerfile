@@ -10,9 +10,11 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev
 
 FROM base AS runtime
+ARG RELEASE_SHA=development
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    RELEASE_REVISION=${RELEASE_SHA}
 WORKDIR /app
 RUN groupadd --gid 10001 tomato && useradd --uid 10001 --gid tomato --no-create-home tomato
 COPY --from=dependencies /app/.venv .venv

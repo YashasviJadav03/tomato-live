@@ -37,3 +37,13 @@ def test_rejects_non_origin_cors_entries(origin: str) -> None:
 def test_readiness_timeout_is_bounded(timeout: float) -> None:
     with pytest.raises(ValidationError, match="readiness_timeout_seconds"):
         Settings(postgres_password=SecretStr("unit-test-value"), readiness_timeout_seconds=timeout)
+
+
+def test_release_revision_is_a_commit_or_development() -> None:
+    with pytest.raises(ValidationError, match="release_revision"):
+        Settings(postgres_password=SecretStr("unit-test-value"), release_revision="main")
+
+
+def test_database_connection_pool_is_bounded() -> None:
+    with pytest.raises(ValidationError, match="postgres_max_overflow"):
+        Settings(postgres_password=SecretStr("unit-test-value"), postgres_max_overflow=-1)

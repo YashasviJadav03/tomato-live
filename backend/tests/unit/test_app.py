@@ -90,6 +90,7 @@ async def test_liveness_does_not_require_lifespan(app: FastAPI) -> None:
         response = await client.get("/health/live")
     assert response.status_code == 200
     assert response.json() == {"status": "alive"}
+    assert response.headers["X-Tomato-Revision"] == "development"
 
 
 async def test_generated_and_propagated_request_ids(client: AsyncClient) -> None:
