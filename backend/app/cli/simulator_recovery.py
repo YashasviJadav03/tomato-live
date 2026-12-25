@@ -1,8 +1,8 @@
 """Exercise contention, real expiry and rider reconnect on the isolated simulator API."""
 
+import argparse
 import asyncio
 import json
-import os
 from uuid import UUID
 
 from httpx import AsyncClient
@@ -29,7 +29,7 @@ from app.evaluation.schemas import EvaluationResponse
 from app.orders.policy import OrderStatus
 
 
-async def main() -> None:
+async def main(port: int) -> None:
     settings = Settings.from_environment()
     key = settings.payment_webhook_secret
     if (
@@ -45,7 +45,7 @@ async def main() -> None:
     ids: set[UUID] = set()
     try:
         async with AsyncClient(
-            base_url=f"http://127.0.0.1:{int(os.getenv('API_PORT', '18010'))}",
+            base_url=f"http://127.0.0.1:{port}",
             timeout=20,
             trust_env=False,
         ) as client:
@@ -181,4 +181,7 @@ async def offered_history(session: AsyncSession, order: UUID, previous: UUID) ->
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=18010)
+    args = parser.parse_args()
+    asyncio.run(main(args.port))
