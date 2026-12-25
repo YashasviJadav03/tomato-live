@@ -462,3 +462,22 @@ index. At 18 km it returned 30 rows in 407.40 ms using a sequential actor
 scan and location primary-key lookups. The latter radius exceeds the 10 km
 surge cap in these runs. These isolate candidate selection on seeded data
 and do not include API, queue or production traffic effects.
+
+## Phase 9A deployment verification
+
+The production release rehearsal uses one synthetic order to verify the
+evaluator contract, expiration and reassignment, HTTPS tracking and resume,
+grounded support, capacity release and backup restoration. Its release image
+comes from a clean build from the lockfile and is published only after that
+artifact passes. Follow the [deployment guide](DEPLOYMENT.md) for the public
+smoke. Public latency, public proxy behavior and full public evaluator load
+remain to be measured after host access is established. The Phase 8 numbers
+above describe local workloads.
+
+The isolated local production-shaped stack, using a cached base with current
+source, observed offer visibility for 29.98 seconds from the first poll,
+rejection at expiry and successful reassignment. Tracking estimates changed
+from 580 to 235 to zero seconds. The two grounded fallback responses took
+17 and 12 ms. The same order survived restart and was recovered in an
+isolated backup restore. These requests were direct local HTTP. The Caddy
+HTTPS rehearsal is a separate release gate.

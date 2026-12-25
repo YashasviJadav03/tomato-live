@@ -1,5 +1,12 @@
 # Phase status
 
+## Phase 9A production preparation — December 25, 2026
+
+- Added a separate production stack with Caddy HTTPS and streaming, private PostgreSQL/PostGIS and Redis, independent API/worker/publisher, digest-pinned backend deployment and one-shot migrations. The deployment guide covers access, environment settings, startup, rollback and recovery.
+- Added a CI-gated release image workflow, a synthetic HTTPS evaluator smoke exercise, and an isolated backup and restore rehearsal. The workflow builds the image, exercises that exact artifact, and publishes its immutable digest only after verification.
+- In an isolated local production stack, API, worker and publisher started after the non-superuser migration. An HTTP lifecycle delivered one order after 29.98 seconds of observed offer visibility and recovered SSE with Last-Event-ID. The restore rehearsal recovered that order at revision `0007_ready_pressure`, and the source database still contained it after process restarts. The local registry reported TLS timeouts, so the local test used the cached baseline runtime with current source. Hosted CI carries the clean build and TLS proxy rehearsal.
+- Public hosting access, DNS, the exact evaluator webhook secret and live provider configuration remain deployment gates. Previous Phase 8 results are local measurements. [Deployment guide](DEPLOYMENT.md)
+
 ## Phase 8 measured locally — December 25, 2026
 
 - Added configurable HTTP simulator modes and a separate contention and recovery exercise. The standard run delivered 200/200. The evaluator run created all 300 in 120 seconds, assigned 280 and delivered 238 in that window, then delivered the remaining 62. It observed 17.81 accepted GPS updates/s against the 20/s schedule.

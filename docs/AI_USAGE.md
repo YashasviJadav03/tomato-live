@@ -62,3 +62,12 @@ the observed results and limitations. The benchmark used accelerated synthetic
 movement and the application's deterministic support fallback. No human-run
 verification, real model invocation or public deployment was recorded. See the
 [measurement report](PERFORMANCE.md#phase-8-mixed-workloads).
+
+## December 25, 2026 — Phase 9A
+
+The project owner supplied deployment and verification requirements. Codex
+prepared the production Compose topology, release workflow, evaluator smoke,
+backup and restore tooling, and operating guide. Codex consulted official
+DigitalOcean, Caddy and GitHub documentation for pricing, HTTPS, streaming
+and registry behavior. Public deployment and provider calls require access
+and secrets through the owner's authorized environment.

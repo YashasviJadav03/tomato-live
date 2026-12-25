@@ -336,3 +336,22 @@ A separate scenario waits for real database expiry and stale rider detection,
 then retries the intake and checks SSE recovery. Keeping it separate prevents
 deliberate faults from distorting steady-state measurements. See the
 [measurement runbook](docs/PERFORMANCE.md#phase-8-mixed-workloads).
+
+## Phase 9A production topology
+
+Caddy and the API share the edge network, and only Caddy maps public TCP
+ports. The API, worker, publisher, migrations and data services share the
+internal data network. Caddy resets the forwarded peer address. Uvicorn
+trusts only that proxy address, so evaluator quota identity uses the client
+peer and SSE keeps bearer authentication and Last-Event-ID.
+
+Every backend process starts from the same tested image digest. PostgreSQL
+uses separate bootstrap, migration and runtime roles. The API pool is
+bounded to 12 connections. The worker and publisher use four and one
+respectively. The one-shot migrator must succeed before runtime services
+start. Redis persists rate state in its AOF. PostgreSQL remains authoritative
+for dispatch, accepted assignments and outbox recovery.
+
+Caddy persists certificate data and detects SSE for immediate flushing.
+A release SHA is available on liveness without changing the response body.
+See the [deployment guide](docs/DEPLOYMENT.md) for operating procedures.

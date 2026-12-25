@@ -174,7 +174,9 @@ POSTGRES_DB=tomato_identity_test TOMATO_RUN_INTEGRATION=1 uv run --locked --env-
 - [x] Configurable simulator and local evaluator workload
 - [ ] Frontend and deployed evaluator acceptance
 
-**Deployment information** Pending deployment phase. The API above runs locally.
+**Deployment information** The public host is pending. The production Compose
+configuration, release image workflow and verification steps are in the
+[deployment guide](docs/DEPLOYMENT.md).
 
 See [architecture](ARCHITECTURE.md), [specification](docs/SPEC.md), [phase status](docs/STATUS.md), and [AI usage](docs/AI_USAGE.md).
 

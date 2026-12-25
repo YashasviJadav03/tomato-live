@@ -1,0 +1,200 @@
+# Production deployment
+
+## Hosting decision
+
+Use one always-running x86-64 Linux VPS with Docker Engine and Compose v2.
+Start with two vCPUs, 4 GiB RAM and persistent disk. Caddy terminates HTTPS and
+shares an edge network with the API. PostgreSQL with PostGIS and Redis use
+a separate internal network with no host port mappings. Run the API, dispatch
+worker, publisher and one-shot migrations from the same GHCR release digest.
+
+An existing authorized VPS with this capacity avoids another subscription.
+As a paid reference, DigitalOcean Basic lists the 2-vCPU, 4-GiB and 80-GiB
+configuration at US$24/month (US$0.03571/hour, monthly cap). Its optional
+weekly VM backup adds 20%. Reserve roughly US$30 for a late-December start
+through January 31 before tax, domain, backups and model charges. Pricing is
+an estimate, and sufficient balance, continued DNS control and persistent
+storage through January 31 still require confirmation.
+[Droplet pricing](https://www.digitalocean.com/pricing/droplets) ·
+[Backup pricing](https://www.digitalocean.com/pricing/backups)
+
+Until external hosting access is provided, the application URL, Swagger URL
+and deployment digest are pending. On the selected host, the API and docs will
+use `https://<public-host>` and `https://<public-host>/docs`.
+
+## Release image
+
+The release job runs on main after Backend CI. It builds linux/amd64 from
+`backend/uv.lock`, starts the production topology with a local CA, exercises
+the image over HTTPS, restarts services and verifies an isolated database
+restore before publishing the tested image. Use the exact digest in the
+successful job summary, such as `ghcr.io/yashasvijadav03/tomato-live/backend@sha256:<digest>`.
+The Git SHA is baked in and returned as `X-Tomato-Revision` on `/health/live`.
+
+GHCR package visibility is separate from the repository. For a private image,
+configure Docker on the host with a scoped registry credential granting
+package read access. If the package owner sets public visibility, the host
+can pull anonymously.
+[GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) ·
+[Package access and visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+
+## First deployment
+
+1. Point the hostname's A record to the VPS. Publish an AAAA record only if
+   IPv6 is routed and the host firewall permits it. Expose TCP 80/443 and
+   restrict SSH to approved access. Keep the Docker daemon and data ports
+   private. DNS and TCP 80/443 allow automatic public certificate issuance
+   and renewal. [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https)
+2. Clone the repository and check out the release SHA on the host. Create
+   the ignored production file with owner-only permissions using
+   `(umask 077; touch .env.production)` and edit it locally on the host.
+   Use single-quoted dotenv values for literals containing a dollar sign
+   and confirm the configured evaluator value without echoing it.
+3. Run `bash deploy/release.sh` from the repository root. It pulls images
+   before stopping writers, starts healthy data services, and gates
+   application startup on the one-shot Alembic container. Its digest check
+   rejects tag-only release references. A schema error leaves writers
+   stopped. Inspect the migration logs before resuming.
+4. From outside the VPS, verify `/health/live`, `/health/ready`, `/docs` and
+   `/openapi.json`, then run the release smoke below. Keep the instance and
+   services running through January 31, 2027.
+
+Required production variables:
+
+| Variable | Value |
+| --- | --- |
+| `BACKEND_IMAGE` | GHCR digest of the verified linux/amd64 release |
+| `PUBLIC_HOST` / `ACME_EMAIL` | Bare public DNS hostname and certificate contact |
+| `POSTGRES_BOOTSTRAP_PASSWORD` | Independent password for PostgreSQL administration |
+| `MIGRATION_PASSWORD` | Independent password for `tomato_migrator` |
+| `POSTGRES_PASSWORD` | Independent password for the runtime `tomato_app` role |
+| `REDIS_PASSWORD` | Independent Redis password |
+| `JWT_SECRET` | Independent signing secret of at least 32 characters |
+| `PAYMENT_WEBHOOK_SECRET` | Exact evaluator-supplied secret via the deployment environment |
+| `CORS_ORIGINS` | Optional explicit JSON origin array, empty for same-origin |
+
+Generate new non-evaluator secrets independently with `openssl rand -hex 32`.
+The initialized database roles persist. To rotate a database password, change
+it interactively with PostgreSQL's `\password` on the host, update the env file
+and recreate the affected services. Editing Compose variables alone does not
+change an initialized role.
+
+The evaluation Compose configuration enables actor creation, batching, surge and
+distributed rate limiting. The actor hook remains public without a bearer
+token. Default actor caps allow 1,000 riders, 100 restaurants and 1,000
+customers per request with capacity up to 20. Default quotas allow 20 eval
+batches per source per minute, 240 offer polls per rider per minute and 120
+GPS writes per rider per minute. Use synthetic customer, rider and restaurant
+tokens from the hook. Create any administrator through the documented
+provisioning mechanism with a secure one-time password exchange.
+
+The API accepts forwarded peer metadata from Caddy only, at
+`172.30.95.2`. Caddy sets the address from the TCP peer and preserves bearer
+authentication and Last-Event-ID. Caddy streams SSE immediately, with no
+compression, response buffering or body-wide timeout. Its 20-second header
+timeout applies before response headers arrive. Heartbeats run every 15
+seconds. If hosting adds another proxy, reassess trusted hops, preserve
+streaming, and use an idle timeout above heartbeat cadence before going live.
+[Caddy reverse proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)
+
+## Support provider and public acceptance
+
+Keep `SUPPORT_PROVIDER=disabled` for grounded deterministic fallback. To
+enable the already integrated model, set `SUPPORT_PROVIDER=openai_compatible`,
+`SUPPORT_BASE_URL`, `SUPPORT_MODEL` and `SUPPORT_API_KEY` directly in the
+host environment file and recreate the API. Rotate a failed or exposed key
+at the provider before replacing it. When a provider fails, the API retains
+its grounded database response and reports deterministic fallback.
+
+Run from an external client using a read into the process environment so
+the value stays out of history. Set the public URL and exact release revision
+before running:
+
+```bash
+read -rsp 'Evaluator webhook secret: ' PAYMENT_WEBHOOK_SECRET; echo
+export PAYMENT_WEBHOOK_SECRET
+cd backend
+uv run --locked python -m app.cli.release_smoke --allow-remote \
+  --url "$TOMATO_PUBLIC_URL" --revision "$TOMATO_RELEASE_SHA"
+unset PAYMENT_WEBHOOK_SECRET
+```
+
+Add `--require-provider` to require real tool usage on both questions. This
+smoke leaves one synthetic delivered order for inspection. It verifies
+idempotency, signature rejection, signed payments and replay rejection,
+the genuine offer-expiry interval, reassignment, authenticated movement
+and ETA, cross-customer denials, Last-Event-ID, capacity release and support
+facts. The public bonus demonstrations and a controlled restart require the
+authorized deployment. Use the existing local bonus fixtures as their
+reproduction guide. [Bonus measurements](PERFORMANCE.md#stand-alone-bonus-demonstrations)
+
+## Operating the services
+
+Define this helper in a Bash shell at the repository root:
+
+```bash
+prod() { docker compose --env-file .env.production -f compose.production.yaml "$@"; }
+prod ps -a
+prod logs --tail=100 api worker publisher migrate caddy
+docker stats --no-stream
+df -h
+free -h
+```
+
+- **Stop and restart.** Use `prod stop caddy api worker publisher` to take
+  traffic offline while keeping database volumes. Use `prod up -d --wait`
+  to start again. Restart only an affected service when practical. Expect
+  SSE clients to reconnect and replay the last event cursor. Expired leases
+  are reclaimable and committed outbox events are published on recovery.
+- **Upgrade.** Take a backup, save the prior digest and configuration, then
+  run the new checkout and digest through `deploy/release.sh`. Inspect
+  migration exit status and readiness. Retest through the public hostname.
+- **Rollback.** If the newer schema is backward-compatible, restore the
+  prior checkout and image digest, and start the old runtime without an
+  automatic downgrade. If it is incompatible, keep writers stopped and
+  recover from a verified backup onto replacement storage. Avoid executing
+  destructive downgrades against the live database.
+- **Watch resources.** Check disk free space and backup sizes daily, and
+  inspect memory, container restart counts and warning/error logs.
+  Budget 12 API DB connections, 4 dispatch connections and 1 publisher
+  connection. PostgreSQL allows 50 total. Compose applies memory
+  limits and bounds each service's rotated logs. Redis persists rate
+  buckets with an AOF fsynced every second. PostgreSQL holds the durable
+  orders, queue and outbox. Redis fan-out can recover from those records.
+- **Migration failures.** Use `prod logs migrate` and check the migrator
+  credentials and PostgreSQL privileges. The data container stays available.
+  Back up before repairing a failed upgrade. Keep database volumes intact.
+
+## Backup and restore
+
+Write a nightly custom-format dump to an owner-only directory outside the
+checkout, and before any upgrade. Copy an encrypted copy to separate
+authorized storage. Apply a retention policy that covers the evaluation
+window and monitor job failures. Database dumps contain actor and order data.
+
+```bash
+mkdir -p -m 700 "$HOME/tomato-backups"
+archive="$HOME/tomato-backups/tomato-$(date -u +%Y%m%d-%H%M%S).dump"
+bash deploy/backup.sh dump "$archive"
+bash deploy/backup.sh rehearse "$archive"
+```
+
+The rehearsal restores to a freshly named isolated database, verifies
+PostGIS, Alembic and orders, and drops only its own temporary database.
+It leaves the original database intact. For disaster recovery, initialize a
+replacement host or volume with the same roles and fresh matching secrets.
+Start PostgreSQL only and confirm the new `tomato_live` database is empty of
+application tables. Restore as its bootstrap administrator to preserve
+ownership and grants. Run migrations, start the other services, verify
+health and keep the prior volume untouched until acceptance is complete.
+
+```bash
+# Run on the confirmed replacement database server only.
+prod exec -T postgres pg_restore -U postgres --exit-on-error --single-transaction \
+  -d tomato_live < "$archive"
+```
+
+To reproduce the production-shaped HTTPS and restore exercise on a Linux
+Docker host, run `bash deploy/rehearse.sh IMAGE REVISION` with a loaded test
+image, Docker Compose v2, curl, openssl and uv. It binds its ports to loopback
+and trusts the disposable Caddy CA only for that local check.
