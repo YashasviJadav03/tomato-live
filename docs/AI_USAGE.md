@@ -51,3 +51,14 @@ PostgreSQL and Redis services, exercised the genuine offer deadline, and hardene
 the provider boundary so free-form questions stay in the application. Model tool
 protocol and error paths were tested with mocks. The local Docker exercise used
 a cached runtime base after the registry build hit a TLS timeout.
+
+## December 25, 2026 — Phase 8
+
+The project owner supplied the Phase 8 brief. Codex implemented both paced
+workloads, an optional scoped database audit, the real timeout exercise and
+regressions for scheduler and bonus behavior. Codex ran and analyzed the
+local HTTP workloads, tested a client connection-pool adjustment, and recorded
+the observed results and limitations. The benchmark used accelerated synthetic
+movement and the application's deterministic support fallback. No human-run
+verification, real model invocation or public deployment was recorded. See the
+[measurement report](PERFORMANCE.md#phase-8-mixed-workloads).

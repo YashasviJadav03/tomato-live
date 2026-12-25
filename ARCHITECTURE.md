@@ -315,3 +315,24 @@ configurable default 120-second unassigned READY threshold flags internal
 dispatch waiting. The duration is measured from the latest lifecycle timestamp.
 Terminal status
 takes precedence. Batch routing alone never implies delay.
+
+## Phase 8 simulator and verification
+
+The simulator lives under `app.cli`. Separate async tasks submit paced orders,
+send rider GPS updates, poll offers, execute accepted assignments and consume
+SSE. Rider tasks maintain their own movement state and fulfill accepted offers
+in order, even at capacity two. GPS and offer polls have a bounded share of
+the reusable HTTP connection pool so lifecycle writes can proceed under load.
+SSE has a separate pool so open subscriptions cannot consume write capacity.
+
+The lifecycle driver uses signed mock payments and the same bearer routes as
+the evaluator. PostgreSQL access is optional and scoped to one run on the
+local benchmark database. Sampling verifies active state, then a durable audit
+checks order histories and associations. Test cleanup deletes only records
+belonging to actors the run provisioned. Production code paths and the API
+surface do not depend on the simulator.
+
+A separate scenario waits for real database expiry and stale rider detection,
+then retries the intake and checks SSE recovery. Keeping it separate prevents
+deliberate faults from distorting steady-state measurements. See the
+[measurement runbook](docs/PERFORMANCE.md#phase-8-mixed-workloads).

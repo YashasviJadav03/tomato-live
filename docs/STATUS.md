@@ -1,5 +1,13 @@
 # Phase status
 
+## Phase 8 measured locally — December 25, 2026
+
+- Added configurable HTTP simulator modes and a separate contention and recovery exercise. The standard run delivered 200/200. The evaluator run created all 300 in 120 seconds, assigned 280 and delivered 238 in that window, then delivered the remaining 62. It observed 17.81 accepted GPS updates/s against the 20/s schedule.
+- Database samples and durable audits reported zero assignment, capacity, history and payment mismatches. Both workloads recorded 20/20 terminal tracking events, verified reconnect and cross-customer isolation, and matched 12/12 sampled terminal support answers per run. The separate live support fixture matched all 30 cases with deterministic fallback.
+- Verified compatible and sequential routes, high-pressure nearest rider selection at the expanded radius, real shared quotas and the Redis outage policy. The controlled recovery delivered both orders after a genuine 30-second expiry and validated reacceptance, location clearance and reconnection.
+- Local verification passed 289 tests (194 unit and 95 integration) with 61% branch-enabled coverage across the application and CLI. Locked dependency checks, Ruff, strict mypy, actionlint, Compose configuration, Alembic upgrade/drift, health, readiness, docs and checkout/payment smoke passed.
+- Clean image rebuild hit a Docker Hub TLS timeout. The unchanged service code ran from the cached Phase 7 runtime against real PostgreSQL and Redis. Public deployment and real model verification are pending. Prioritize public HTTPS, migrations and the deployed evaluator rehearsal before Phase 9 UI polish. [Measurements and deployment checklist](PERFORMANCE.md#phase-8-mixed-workloads)
+
 ## Phase 7 implemented and verified locally — December 23, 2026
 
 - Implemented customer support and admin delay inspection with authorized, consistent PostgreSQL snapshots, existing batch-aware tracking ETA, five bounded tools, evidence classification, optional genuine OpenAI-compatible function calling and a deterministic factual renderer.

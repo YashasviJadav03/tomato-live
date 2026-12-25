@@ -211,7 +211,10 @@ Remove-Item Env:TOMATO_RUN_INTEGRATION
 
 The HTTP test drives real evaluation actors, signed mock payments, dispatch and acceptance, route/SSE privacy and delivery recomputation. The pressure tests exercise reservations, zero supply and expanded radius. The Redis tests use two independent clients and two HTTP API instances with isolated prefixes. These automated regressions passed during Phase 7 using a dedicated local database. Standalone bonus demonstrations remain pending.
 
-Use the existing Phase 4B fulfillment and Phase 5 tracking workload commands with all three flags enabled. Compare first-offer latency against the recorded 10.27 s Phase 4B p99; report actual route classifications and savings from dispatch events, GPS/SSE latency, pressure query_ms, capacity violations, duplicate assignments, unexpected 429s/errors and resource usage. The full combined workload, live query EXPLAIN and cost measurements remain pending. No performance gain or regression result is claimed.
+The Phase 4B concentrated burst and the Phase 5 sustained tracking test use
+different workloads from the Phase 8 simulator. Treat the older results as
+historical context. See the [Phase 8 runbook and report](#phase-8-mixed-workloads)
+for combined workloads and live bonus results.
 
 ## Phase 7 evaluation (December 23, 2026)
 
@@ -265,3 +268,197 @@ uv run --locked --env-file ../.env python -m app.cli.support_exercise
 Remove-Item Env:POSTGRES_DB,Env:API_PORT
 docker stop tomato-7-api tomato-7-worker tomato-7-publisher
 ```
+
+## Phase 8 mixed workloads
+
+### Runbook
+
+Run from the repository root with Docker Desktop and the initialized local
+`.env`. The first `createdb` is a one-time command for the dedicated database.
+Keep the existing application database separate.
+
+```powershell
+docker compose up -d --wait postgres redis
+docker compose build api
+docker compose exec -T postgres createdb -U tomato_live -T template0 tomato_simulator_bench
+docker compose run --rm --no-deps -e POSTGRES_DB=tomato_simulator_bench migrate
+docker compose run --rm -d --no-deps --name tomato-8-api -p 127.0.0.1:18010:8000 -e POSTGRES_DB=tomato_simulator_bench -e ENABLE_EVAL_ACTORS=true -e SUPPORT_PROVIDER=disabled -e ENABLE_ROUTE_BATCHING=true -e ENABLE_SURGE_DISPATCH=true -e ENABLE_RATE_LIMITING=true -e RATE_LIMIT_NAMESPACE=tomato-phase8-exercise api
+docker compose run --rm -d --no-deps --name tomato-8-worker-a -e POSTGRES_DB=tomato_simulator_bench -e ENABLE_ROUTE_BATCHING=true -e ENABLE_SURGE_DISPATCH=true worker
+docker compose run --rm -d --no-deps --name tomato-8-worker-b -e POSTGRES_DB=tomato_simulator_bench -e ENABLE_ROUTE_BATCHING=true -e ENABLE_SURGE_DISPATCH=true worker
+docker compose run --rm -d --no-deps --name tomato-8-publisher -e POSTGRES_DB=tomato_simulator_bench publisher
+curl.exe -fsS http://127.0.0.1:18010/health/ready
+Set-Location backend
+$env:POSTGRES_DB = 'tomato_simulator_bench'
+uv run --locked --env-file ../.env python -m app.cli.simulator --mode standard --local-db --output "$env:TEMP/tomato-standard.json"
+uv run --locked --env-file ../.env python -m app.cli.simulator --mode evaluator --local-db --output "$env:TEMP/tomato-evaluator.json"
+uv run --locked --env-file ../.env python -m app.cli.simulator_recovery
+Remove-Item Env:POSTGRES_DB
+docker stop tomato-8-api tomato-8-worker-a tomato-8-worker-b tomato-8-publisher
+```
+
+The order schedule uses seed 3103 with 10 restaurants, 100 customers and 100
+capacity-two riders. Expected pace is 2.5 arrivals per second. Requests that
+finish after the arrival window count in drain. Kitchen preparation is
+synthetically delayed 0.8–2.5 seconds and each pickup or delivery leg takes
+5.4 seconds plus transport, contention and queue time. Rider coordinates move
+along a straight path at five-second GPS cadence. These are synthetic movement
+times. Estimated route savings use geographic distances. SSE starts as the
+first 20 orders enter the system and checks authenticated assignment, location
+revision, ETA and terminal status, followed by reconnect and a cross-customer
+denial. Support compares delivered status and zero ETA after the final status.
+
+For standalone bonuses use a separate migrated local test database. This also
+runs the real Redis outage policy regression. Tests open actual HTTP listeners
+where transport behavior matters and use real PostgreSQL and Redis.
+
+```powershell
+$env:POSTGRES_DB = 'tomato_phase8_check'
+$env:TOMATO_RUN_INTEGRATION = '1'
+uv run --locked --env-file ../.env pytest -m integration -k 'bonus or atomic_shared_token_bucket or expiry_deactivation' -s
+Remove-Item Env:POSTGRES_DB,Env:TOMATO_RUN_INTEGRATION
+```
+
+Run the [Phase 7 real HTTP support exercise](#real-http-evaluation) for the
+mixed lifecycle, moving ETA and unauthorized cases. Run the standalone
+synthetic support cases with `uv run --locked python support_eval.py`. Both
+support load testing and the standalone HTTP exercise use deterministic
+fallback to avoid model calls and provider costs.
+
+### Deployment readiness checklist
+
+- Build one locked image and run API, dispatch worker and outbox publisher as
+  separate processes. Run Alembic against PostgreSQL with PostGIS as an
+  explicit release step. Verify Redis and use persistent PostgreSQL storage
+  with a tested backup and restore procedure.
+- Enable `ENABLE_EVAL_ACTORS`, batching, surge and rate limiting in evaluator
+  configuration. Set the exact evaluator webhook secret and deployment JWT
+  configuration through secret environment variables. Configure the authorized
+  support provider and verify its tool calls for the public acceptance run.
+- Configure public HTTPS and CORS for the frontend origin. Disable proxy
+  buffering on SSE, preserve Authorization and Last-Event-ID and set idle
+  timeouts above heartbeat cadence. Confirm health, readiness, OpenAPI and
+  order/payment/reconnect smoke through the public address.
+- Recheck evaluator arrival pacing and error/capacity metrics in the deployed
+  environment. Keep service and data available through January 31, 2027. Phase 8
+  uses local services only.
+
+### Observed mixed workload results
+
+December 25, 2026, Windows host simulator against Docker Desktop PostgreSQL
+16.9 with PostGIS 3.5.2 and Redis 7.4.12. One API, two dispatch workers (four
+slots each) and one publisher used the cached Phase 7 runtime. All three bonus
+flags were enabled. The final runs used 24 HTTP connections plus 20 tracking
+readers. Each stage completed for all configured orders.
+
+| Observation | Standard | Evaluator |
+| --- | ---: | ---: |
+| Riders / order arrivals scheduled | 100 / 200 | 100 / 300 |
+| Arrival window | 80 s | 120 s |
+| Creates within window / overall | 194 / 200 | 300 / 300 |
+| Observed create pace through last create | 2.43/s | 2.50/s |
+| Accepted GPS updates in window | 1,172 (14.65/s) | 2,137 (17.81/s) |
+| Assigned within window / after window | 158 / 42 | 280 / 20 |
+| Delivered within window / after window | 126 / 74 | 238 / 62 |
+| Real database snapshots | 34 | 42 |
+| Peak sampled queued / unpublished | 27 / 4 | 15 / 5 |
+| Sampled PG connections (API / worker / outbox) | 15 / 8 / 1 | 15 / 8 / 1 |
+| Batch accept decisions / estimated savings | 9 / 8.63 km | 27 / 33.12 km |
+| NORMAL pressure decisions | 200 | 300 |
+
+| Milliseconds (p50 / p95 / p99) | Standard | Evaluator |
+| --- | ---: | ---: |
+| READY to first persisted offer | 213 / 386 / 530 | 168 / 332 / 417 |
+| READY request to polled offer | 4,344 / 15,593 / 18,453 | 4,156 / 8,171 / 9,297 |
+| READY request to assignment | 4,969 / 17,563 / 20,250 | 4,734 / 8,844 / 9,953 |
+| Offer acceptance HTTP | 625 / 2,407 / 3,625 | 484 / 1,329 / 2,031 |
+| Delivery to next offer for same rider | 3,737 / 15,309 / 21,761 | 2,463 / 16,369 / 22,148 |
+| GPS HTTP including simulator wait | 4,860 / 14,188 / 15,781 | 4,750 / 6,719 / 7,578 |
+| Timestamp to first GPS revision seen in SSE | 304 / 5,375 / 5,599 | 228 / 5,495 / 7,125 |
+| Status event to SSE | 280 / 499 / 657 | 263 / 475 / 519 |
+| Pressure query | 13 / 41 / 46 | 13 / 27 / 38 |
+| Terminal support HTTP | 63 / 94 / 94 | 32 / 63 / 63 |
+
+Both runs recorded zero sampled duplicate active assignments, duplicate valid
+pending offers, capacity violations, audit mismatches, expired accepted
+offers, failed/remaining jobs, unexpected 429s and 5xx. Every order produced
+one dispatch attempt. Committed state samples complement the concurrency
+tests and can miss transient states. Delivery-to-next-offer includes time
+until new demand reaches the rider and does not isolate worker wake latency.
+
+Each run observed 20 assignment events and all 20 terminal events, with no
+unexpected disconnect or regressing revision. The standard and evaluator
+runs observed 101 and 94 ETA-bearing frames. Both replayed a delivered
+snapshot, denied another customer's tracking request and verified all 12
+terminal support answers grounded in delivered status and ETA zero. The
+dedicated 30-case real HTTP support exercise had 22/22 factual matches,
+2/2 clarifications and 6/6 correct denials. The ETA matched tracking at 213 s
+on assignment, 144 s after movement and 24 s after pickup. Support factual
+HTTP p50/p95/p99 was 62.67/119.94/181.81 ms. All model answers used
+deterministic fallback.
+
+The stand-alone recovery exercise delivered both competing orders with
+capacity-one riders. The ignored offer had a database lifetime of 30.0 s.
+Late acceptance returned HTTP 409. The accepted replacement was created
+7.467 s after expiry. A repeated acceptance returned the same assignment and
+the assigned stream cleared the offline rider location and recovered on ping.
+
+### Controlled simulator adjustment and bottlenecks
+
+The original evaluator run saw 1.90 creates/s, assigned 225 within the window
+and delivered 187 within the window. It reached 299 deliveries before the
+90-second drain timeout. It recorded 19.22 accepted GPS updates/s, first
+persisted offer p99 of 387 ms, observed offer p99 of 20.16 s and offer
+acceptance p99 of 13.77 s. Reserving a share of the simulator connection pool
+for lifecycle writes and reusing idle connections brought the exact same
+scenario to 300/300 deliveries and 2.50 creates/s. Observed offer p99 fell to
+9.30 s and acceptance p99 to 2.03 s. Accepted GPS throughput decreased to
+17.81/s. The standard mode also completed all deliveries, and its final GPS
+throughput remained farther below schedule.
+
+The measurements show a large gap between persistence and client observation
+under mixed traffic. The local API showed 61.9% CPU and about 90 MiB in one
+Docker snapshot, with each worker below 2% CPU and about 72 MiB. A shared Redis
+snapshot counted 14 connected and zero blocked clients. These samples include
+ambient local activity and do not measure peak usage. PostgreSQL connection
+counts are sampled and do not include pool wait timing. The available
+measurements support simulator traffic prioritization. Server query
+concurrency, lock timing and production pool waits need deployed profiling
+before tuning transactions or worker counts.
+
+The ordinary build failed at Docker Hub Dockerfile frontend resolution with
+a TLS timeout, before fetching the pinned GHCR uv image. The already
+verified Phase 7 image supplied the unchanged production backend for the
+local exercises. The current working-tree CLI ran through the locked host
+environment. A clean build and public proxy checks remain deployment gates.
+
+### Stand-alone bonus demonstrations
+
+- **Batching.** One capacity-two rider accepted both compatible orders. The
+  rider route returned pickup A, pickup B, drop-off A, drop-off B. Estimated
+  sequential distance was 7,803.31 m and optimized distance was 2,686.39 m.
+  Estimated savings were 5,116.93 m (65.57%). Existing-order delay was 120 s
+  and its batch-aware tracking ETA was 701 s. The regression checked pickup
+  precedence, both capacity slots and tracking privacy. The incompatible pair
+  returned sequential pickup/drop-off A then pickup/drop-off B, with
+  7,803.31 m, zero savings or delay and ETA 581 s.
+- **Surge.** The admin pressure API reported NORMAL at zero waiting orders
+  and zero available slots, 5 km and 2 s retry. With one waiting order and
+  zero slots inside 5 km it reported HIGH, 10 km and 1 s retry. The nearest
+  of the two outside-radius riders received the offer. Pressure returned to
+  NORMAL once the reservation cleared waiting demand.
+- **Redis quotas.** Two HTTP listeners shared one Redis quota. The rejected
+  request returned 429 with `Retry-After: 5` in this run, a different actor
+  retained quota, and the rejected position did not change its revision.
+  The outage exercise returned 503 and Retry-After for actor provisioning,
+  while a rider GPS write and database-backed tracking reconciliation worked.
+
+Seven targeted real-service bonus and outage tests passed. The full
+branch-enabled suite passed 289 tests with 61% total coverage. The long
+workloads and the recovery exercise ran separately from the coverage suite.
+
+A separate rollback-only EXPLAIN ANALYZE on the existing seeded 10,000-rider
+PostGIS fixture returned 30 rows in 24.38 ms at 350 m using the spatial bitmap
+index. At 18 km it returned 30 rows in 407.40 ms using a sequential actor
+scan and location primary-key lookups. The latter radius exceeds the 10 km
+surge cap in these runs. These isolate candidate selection on seeded data
+and do not include API, queue or production traffic effects.

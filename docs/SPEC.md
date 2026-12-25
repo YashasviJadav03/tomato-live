@@ -347,3 +347,20 @@ deterministic answers. The provider receives coarse intent cues and scoped tool
 results, and the server renders the answer.
 The default provider is disabled. See README and architecture for configuration,
 grounding contract, thresholds and limitations.
+
+## Phase 8 workload contract
+
+- G2 standard mode schedules 200 orders and 100 capacity-two riders. Evaluator
+  mode schedules 300 orders at 0.4-second intervals across a 120-second arrival
+  window with the same rider count and capacity. Both use real JWTs, signed
+  payments and public lifecycle routes. Five-second GPS intervals are staggered.
+- Arrival schedule, HTTP completion and drain are recorded independently.
+  Movement uses accelerated synthetic travel at the simulator's GPS cadence.
+  Tracking ETA remains the real application's estimate for reported positions.
+- Portable verification uses API and SSE observations. An optional isolated
+  PostgreSQL audit samples committed invariants and checks durable records. The
+  normal workload excludes intentional faults. The recovery exercise separately
+  covers expired offers, duplicate acceptance and rider reconnection.
+- The CLI requires explicit HTTPS authorization for remote workloads and
+  accesses PostgreSQL only for explicitly selected isolated local verification.
+  The application exposes no simulator control endpoint.

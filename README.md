@@ -171,7 +171,8 @@ POSTGRES_DB=tomato_identity_test TOMATO_RUN_INTEGRATION=1 uv run --locked --env-
 - [x] Atomic offer acceptance, rider fulfillment, capacity release, and PostgreSQL race coverage
 - [x] Authenticated SSE, outbox publication, reconnect recovery, and baseline ETA
 - [x] Grounded customer support and admin delay inspection
-- [ ] Full simulator and frontend
+- [x] Configurable simulator and local evaluator workload
+- [ ] Frontend and deployed evaluator acceptance
 
 **Deployment information** Pending deployment phase. The API above runs locally.
 
@@ -183,7 +184,7 @@ See [architecture](ARCHITECTURE.md), [specification](docs/SPEC.md), [phase statu
 - **Surge-aware dispatch:** `GET /api/admin/dispatch/pressure?lat=23.0225&lng=72.5714` (admin only) reports actual local waiting orders, available slots and the search/retry policy. Surge never changes prices.
 - **Distributed quotas:** Redis token buckets by verified actor or trusted peer source, with HTTP 429 and Retry-After. Health and documentation are exempt.
 
-All three flags default to enabled. See [.env.example](.env.example), [specification](docs/SPEC.md#phase-6-bonus-contracts), and [performance verification](docs/PERFORMANCE.md#phase-6-bonuses). Phase 6 live-service verification and final acceptance remain pending.
+All three flags default to enabled. Phase 8 exercised them over local HTTP with real PostgreSQL and Redis. See [.env.example](.env.example), the [bonus specification](docs/SPEC.md#phase-6-bonus-contracts) and the [observed demonstrations](docs/PERFORMANCE.md#stand-alone-bonus-demonstrations).
 
 ## Phase 7: Grounded order support
 
@@ -232,3 +233,26 @@ Reproduce synthetic evaluation from backend:
 `uv run --locked pytest tests/unit/test_support.py -q`.
 The isolated real HTTP exercise uses `uv run --locked --env-file ../.env python -m app.cli.support_exercise`.
 See the [evaluation results and setup](docs/PERFORMANCE.md#phase-7-evaluation-december-23-2026).
+
+## Phase 8: Run the simulator
+
+The simulator uses public HTTP APIs and an isolated local stack. It runs the
+full order lifecycle with paced arrivals, moving riders, authenticated
+tracking and sampled support answers. Start the isolated stack using the
+[measurement runbook](docs/PERFORMANCE.md#phase-8-mixed-workloads), then run
+from `backend/`:
+
+```powershell
+$env:POSTGRES_DB = 'tomato_simulator_bench'
+uv run --locked --env-file ../.env python -m app.cli.simulator --mode standard --local-db
+uv run --locked --env-file ../.env python -m app.cli.simulator --mode evaluator --local-db
+uv run --locked --env-file ../.env python -m app.cli.simulator_recovery
+```
+
+Use `--help` for count, arrival, concurrency, movement, tracking, support,
+seed and drain options. From WSL2, export `POSTGRES_DB=tomato_simulator_bench`
+and run the same uv commands. Use `--allow-remote --url https://YOUR_HOST`
+only for an authorized test deployment. Provide its configured mock payment
+secret via the environment and omit `--local-db`. Keep result files outside the
+working tree or untracked. The [runbook](docs/PERFORMANCE.md#phase-8-mixed-workloads)
+also gives the standalone bonus, payment and support verification commands.
