@@ -90,7 +90,7 @@ tokens from the hook. Create any administrator through the documented
 provisioning mechanism with a secure one-time password exchange.
 
 The API accepts forwarded peer metadata from Caddy only, at
-`172.30.95.2`. Caddy sets the address from the TCP peer and preserves bearer
+`10.83.95.2`. Caddy sets the address from the TCP peer and preserves bearer
 authentication and Last-Event-ID. Caddy streams SSE immediately, with no
 compression, response buffering or body-wide timeout. Its 20-second header
 timeout applies before response headers arrive. Heartbeats run every 15

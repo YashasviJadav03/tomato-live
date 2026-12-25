@@ -106,7 +106,7 @@ services:
       - --host=0.0.0.0
       - --port=8000
       - --proxy-headers
-      - --forwarded-allow-ips=172.30.95.2
+      - --forwarded-allow-ips=10.83.95.2
       - --no-access-log
       - --no-server-header
       - --timeout-graceful-shutdown=8
@@ -169,12 +169,16 @@ services:
     logging: *logging
     networks:
       edge:
-        ipv4_address: 172.30.95.2
+        ipv4_address: 10.83.95.2
 
 networks:
   edge:
     ipam:
-      config: [{subnet: 172.30.95.0/24}]
+      # Reserve Caddy's static address outside the dynamic allocation range.
+      config:
+        - subnet: 10.83.95.0/24
+          ip_range: 10.83.95.128/25
+          gateway: 10.83.95.1
   data:
     internal: true
 
