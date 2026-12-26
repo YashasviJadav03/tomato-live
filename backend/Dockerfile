@@ -24,3 +24,17 @@ COPY alembic.ini ./
 USER tomato
 EXPOSE 8000
 CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-proxy-headers", "--timeout-graceful-shutdown", "5"]
+
+FROM node:22-bookworm-slim AS web-build
+WORKDIR /web
+COPY --from=web package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+COPY --from=web index.html tsconfig.json vite.config.ts ./
+COPY --from=web src ./src
+RUN npm run build
+
+FROM runtime AS release
+COPY --from=web-build /web/dist /opt/tomato-web
+ENV TOMATO_WEB_ROOT=/opt/tomato-web
+
+FROM runtime AS development

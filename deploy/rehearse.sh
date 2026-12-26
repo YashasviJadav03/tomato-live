@@ -50,6 +50,15 @@ url=https://localhost:18443
 curl_opts=(--silent --show-error --cacert "$scratch/root.crt" --max-time 6)
 curl "${curl_opts[@]}" --fail "$url/health/ready"
 printf '\n'
+for route in / /customer/00000000-0000-4000-8000-000000000000 /engineering; do
+    page=$(curl "${curl_opts[@]}" --fail "$url$route")
+    [[ $page == *'Tomato Live | Dispatch Control'* ]]
+done
+asset=$(printf '%s\n' "$page" | sed -n 's/.*src="\(\/assets\/[^"]*\.js\)".*/\1/p')
+[[ -n $asset ]]
+curl "${curl_opts[@]}" --fail "$url$asset" -o /dev/null
+missing=$(curl "${curl_opts[@]}" -o /dev/null -w '%{http_code}' "$url/api/unknown-route")
+[[ $missing == 404 ]]
 (
     cd backend
     uv run --locked --env-file "$TOMATO_ENV_FILE" python -m app.cli.release_smoke \

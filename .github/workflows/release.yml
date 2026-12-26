@@ -22,6 +22,7 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}/backend:${GITHUB_SHA}"
           docker build --pull --no-cache --platform linux/amd64 \
+            --target release --build-context web=frontend \
             --build-arg "RELEASE_SHA=$GITHUB_SHA" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
