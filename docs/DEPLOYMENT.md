@@ -204,3 +204,34 @@ To reproduce the production-shaped HTTPS and restore exercise on a Linux
 Docker host, run `bash deploy/rehearse.sh IMAGE REVISION` with a loaded test
 image, Docker Compose v2, curl, openssl and uv. It binds its ports to loopback
 and trusts the disposable Caddy CA only for that local check.
+
+## Frontend release
+
+The existing backend release image now includes the Vite build produced
+from `frontend/package-lock.json`. Caddy serves one public HTTPS origin.
+FastAPI serves compiled assets and explicit UI history routes behind the
+proxy. API, Swagger, OpenAPI, health and authenticated SSE keep their
+existing paths. The successful workflow's digest still covers the API,
+worker, outbox publisher and one-shot migrations.
+
+For a manual reproducible image build from the repository root:
+
+```bash
+docker build --target release --build-context web=frontend \
+  --build-arg "RELEASE_SHA=$(git rev-parse HEAD)" \
+  --platform linux/amd64 -t tomato-live:release backend
+```
+
+Use the published digest for deployment via `deploy/release.sh`. After
+release, verify `/`, `/customer/<order-id>`, `/engineering`, `/docs`,
+a static JS asset and the external evaluator smoke. The existing HTTPS
+rehearsal checks static assets and verifies that an unknown API route
+still returns HTTP 404. Keep the public map tile provider reachable from
+browsers. It receives tile requests, while delivery markers remain
+client-side and obtain their data from authenticated application routes.
+
+To demonstrate admin operations, provision an individual admin account
+using the approved host process and deliver the password securely.
+Synthetic role provisioning never creates an admin. The server-side
+synthetic payment procedure in the [README](../README.md#synthetic-demo)
+uses loopback development services.

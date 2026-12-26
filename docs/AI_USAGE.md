@@ -71,3 +71,13 @@ backup and restore tooling, and operating guide. Codex consulted official
 DigitalOcean, Caddy and GitHub documentation for pricing, HTTPS, streaming
 and registry behavior. Public deployment and provider calls require access
 and secrets through the owner's authorized environment.
+
+## December 26, 2026 — Phase 9B
+
+The owner supplied the frontend, live operations and engineering showcase
+requirements. Codex implemented the frontend and minimal role-scoped read
+models, wired the release build, ran browser checks against the local
+backend, and updated setup and deployment documentation. Screenshots are
+from the running application. The engineering showcase uses measured
+Phase 8 results labeled as local. No public deployment or live provider
+run was recorded.

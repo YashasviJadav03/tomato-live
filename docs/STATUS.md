@@ -1,5 +1,12 @@
 # Phase status
 
+## Phase 9B frontend — December 26, 2026
+
+- Added role-aware browser workspaces for operations, customers, riders and restaurants, plus synthetic onboarding and a benchmark-backed engineering page.
+- Added console read endpoints for bounded order lists, rider availability and offers, admin aggregates and persisted decisions, and owner-scoped pickup coordinates. Existing evaluator routes and transactional write paths retain their contracts.
+- Local verification passed 292 backend tests, nine frontend unit tests and two Chromium browser scenarios. Browser checks covered 1440, 1024, 768 and 390 px, a paid synthetic delivery across three roles, customer SSE and support, and the admin inspector. [Browser captures](screenshots)
+- The production image builds the frontend from its lockfile and serves it through the existing Caddy origin. Public deployment, production evaluator workload and live provider calls still require authorized hosting and secrets. [Deployment guide](DEPLOYMENT.md)
+
 ## Phase 9A production preparation — December 25, 2026
 
 - Added a separate production stack with Caddy HTTPS and streaming, private PostgreSQL/PostGIS and Redis, independent API/worker/publisher, digest-pinned backend deployment and one-shot migrations. The deployment guide covers access, environment settings, startup, rollback and recovery.

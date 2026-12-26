@@ -355,3 +355,30 @@ for dispatch, accepted assignments and outbox recovery.
 Caddy persists certificate data and detects SSE for immediate flushing.
 A release SHA is available on liveness without changing the response body.
 See the [deployment guide](docs/DEPLOYMENT.md) for operating procedures.
+
+## Phase 9B frontend
+
+React Router organizes the customer, rider, restaurant, operator and
+engineering views. A small typed fetch client centralizes bearer
+authentication, API errors and Retry-After handling. TanStack Query keys
+private caches by actor ID. Identity changes cancel outstanding reads and
+clear their data. Session tokens live in memory.
+
+The tracking page opens a fetch stream with Authorization, parses named
+frames, resumes with Last-Event-ID and aborts on navigation. It uses the
+backend's order version, rider availability and ETA. Its idle deadline is
+longer than the server heartbeat. Terminal snapshots close the stream and
+clear the rider marker. Map tiles come from OpenFreeMap; domain markers
+and straight-line segments use only authorized backend coordinates.
+
+The web console adds scoped, bounded order lists, customer pickup lookup,
+admin overview and dispatch inspection, and a rider-scoped availability
+and offer read. Existing write routes still enforce lifecycle transitions,
+payment, expiry and capacity. The operator can see authorized rider
+positions and restaurant pickup points. Customer destination coordinates
+retain the existing ownership boundary.
+
+The release image packages static frontend assets alongside the API. Caddy
+keeps one HTTPS origin and forwards to explicit UI entry paths or the
+existing API router. There is no catch-all HTML fallback for backend
+requests. [Release details](docs/DEPLOYMENT.md#frontend-release)

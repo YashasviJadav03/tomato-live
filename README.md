@@ -172,7 +172,8 @@ POSTGRES_DB=tomato_identity_test TOMATO_RUN_INTEGRATION=1 uv run --locked --env-
 - [x] Authenticated SSE, outbox publication, reconnect recovery, and baseline ETA
 - [x] Grounded customer support and admin delay inspection
 - [x] Configurable simulator and local evaluator workload
-- [ ] Frontend and deployed evaluator acceptance
+- [x] Role-aware frontend, operations and engineering showcase
+- [ ] Deployed evaluator acceptance
 
 **Deployment information** The public host is pending. The production Compose
 configuration, release image workflow and verification steps are in the
@@ -258,3 +259,74 @@ only for an authorized test deployment. Provide its configured mock payment
 secret via the environment and omit `--local-db`. Keep result files outside the
 working tree or untracked. The [runbook](docs/PERFORMANCE.md#phase-8-mixed-workloads)
 also gives the standalone bonus, payment and support verification commands.
+
+## Phase 9B web console
+
+Use Node.js 22 and the locked frontend dependencies. Start the API, worker and
+outbox publisher using the current backend source. The Vite proxy defaults to
+the API on port 8000.
+
+```powershell
+docker compose up -d --wait --build
+Set-Location frontend
+npm ci
+npm run dev -- --host 127.0.0.1
+```
+
+Open [the local console](http://127.0.0.1:5173). Set
+`TOMATO_API_PROXY=http://127.0.0.1:<port>` in the Vite process environment
+when using a different loopback API. The console links to Customer, Rider,
+Restaurant, Engineering and Swagger. Use a provisioned admin account for the
+operator feed. Sessions use bearer tokens held in memory, so reloads require
+sign-in.
+
+### Synthetic demo
+
+1. Enable evaluation actors in the local environment and open **Synthetic
+   demo**. Start the demo, then create an order in the customer portal.
+2. Copy its full order ID. Pay the synthetic order from `backend/` using the
+   same development backend and ignored environment file. If needed, set the
+   same `POSTGRES_DB` and pass the API listener with `--port`.
+
+   ```powershell
+   uv run --locked --env-file ../.env python -m app.cli.demo_payment ORDER_UUID
+   ```
+
+3. Switch to Rider and send a synthetic location. Switch to Restaurant,
+   wait for verified payment, accept the order and mark it ready.
+4. Switch back to Rider, take the offer, confirm pickup and complete delivery.
+   In Customer, inspect tracking and ask a support question. For a continuous
+   operator walkthrough, use an admin session in a separate tab. Open the
+   delivery in an independently authenticated customer tab to observe live SSE.
+
+The payment command only accepts an unpaid, 100-minor-unit order between
+evaluation actors in a loopback database. It uses the existing signed
+webhook. The mixed workload simulator remains the tool for sustained runs.
+
+### Frontend checks
+
+From `frontend/`, run `npm ci`, `npm run lint`, `npm run typecheck`,
+`npm test` and `npm run build`. For the synthetic browser lifecycle, point
+`TOMATO_API_PROXY` at an isolated local API with evaluation actors, worker and
+publisher running. Supply its mock `PAYMENT_WEBHOOK_SECRET` through the test
+runner environment. The optional `TOMATO_E2E_ADMIN_PASSWORD` enables
+operator coverage using the isolated local `admin@example.com` account.
+Install Playwright Chromium with `npx playwright install chromium` or set
+`PLAYWRIGHT_CHROME` to a local Chromium executable. Run `npm run test:e2e`.
+
+MapLibre uses OpenFreeMap with OpenStreetMap attribution. If external map tiles
+fail, order, offer, ETA and route data remain available in text.
+[Map provider terms](https://openfreemap.org/tos/) ·
+[Production web integration](docs/DEPLOYMENT.md#frontend-release)
+
+### Browser captures
+
+The authenticated captures use real local backend data from dedicated
+synthetic accounts.
+
+[Control center](docs/screenshots/control-center.png) ·
+[Live operations](docs/screenshots/operations-live.png) ·
+[Mobile tracking](docs/screenshots/tracking-mobile.png) ·
+[Rider portal](docs/screenshots/rider-portal.png) ·
+[Restaurant portal](docs/screenshots/restaurant-portal.png) ·
+[Engineering](docs/screenshots/engineering.png)
