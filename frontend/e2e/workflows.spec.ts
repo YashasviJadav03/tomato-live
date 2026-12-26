@@ -90,7 +90,7 @@ test('three real roles deliver a paid order with live tracking and support', asy
   await switchRole('rider')
   await page.getByRole('button', { name: 'Send synthetic GPS' }).click()
   await page.getByRole('button', { name: 'Accept offer' }).click({ timeout: 24000 })
-  await expect(customer.getByText(/Observed GPS/)).toBeVisible({ timeout: 14000 })
+  await expect(customer.getByText(/Position update/)).toBeVisible({ timeout: 14000 })
   await screenshot(page, 'rider-portal')
   await page.getByLabel('Longitude').fill('72.574')
   await page.getByRole('button', { name: 'Send synthetic GPS' }).click()

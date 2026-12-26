@@ -4,8 +4,8 @@
 
 - Added role-aware browser workspaces for operations, customers, riders and restaurants, plus synthetic onboarding and a benchmark-backed engineering page.
 - Added console read endpoints for bounded order lists, rider availability and offers, admin aggregates and persisted decisions, and owner-scoped pickup coordinates. Existing evaluator routes and transactional write paths retain their contracts.
-- Local verification passed 292 backend tests, nine frontend unit tests and two Chromium browser scenarios. Browser checks covered 1440, 1024, 768 and 390 px, a paid synthetic delivery across three roles, customer SSE and support, and the admin inspector. [Browser captures](screenshots)
-- The production image builds the frontend from its lockfile and serves it through the existing Caddy origin. Public deployment, production evaluator workload and live provider calls still require authorized hosting and secrets. [Deployment guide](DEPLOYMENT.md)
+- Local verification passed 292 backend tests, ten frontend unit tests and two Chromium browser scenarios. Browser checks covered 1440, 1024, 768 and 390 px, a paid synthetic delivery across three roles, customer SSE and support, and the admin inspector. [Browser captures](screenshots)
+- The local packaged HTTPS rehearsal served the frontend entry paths and compiled JavaScript through Caddy, preserved an unknown API route's JSON 404, and passed the evaluator smoke. Public deployment, production evaluator workload and live provider calls still require authorized hosting and secrets. [Deployment guide](DEPLOYMENT.md)
 
 ## Phase 9A production preparation — December 25, 2026
 

@@ -67,7 +67,7 @@ export function RiderPortal() {
   return <div className="page portal-page"><div className="page-heading"><div><span className="eyebrow"><Bike size={15} /> RIDER WORKSPACE</span>
     <h1>Rider portal</h1><p>Manage delivery offers and your assigned route.</p></div>{current && <Badge value={current.online ? 'Online' : 'Offline'} />}</div>
     <div className="rider-metrics"><section className="panel metric"><div><Bike size={16} /> Occupied capacity</div><strong>{current ? current.occupied + ' / ' + current.capacity : '—'}</strong><small>Assignments and pending reservations</small></section>
-      <section className="panel metric"><div><Clock3 size={16} /> Last location</div><strong>{stamp(current?.seen_at)}</strong><small>{current?.online ? 'Fresh GPS' : 'Location unavailable or stale'}</small></section></div>
+      <section className="panel metric"><div><Clock3 size={16} /> Last location</div><strong>{stamp(current?.seen_at)}</strong><small>{current?.online ? session?.demo ? 'Fresh synthetic position' : 'Fresh reported position' : 'Location unavailable or stale'}</small></section></div>
     <ErrorBox error={accept.error || transition.error || panel.error || offers.error || orders.error} />
     <div className="rider-grid"><div>
       <section className="panel"><div className="panel-head"><div><h2>Available offers</h2><p>Deadlines from the server</p></div></div>

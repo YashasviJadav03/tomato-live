@@ -8,7 +8,7 @@ import { Badge, Empty, ErrorBox, Loading, Timeline } from '../components/ui'
 import { MapPanel } from '../components/map-panel'
 import type { MapMark } from '../components/city-map'
 import { api } from '../lib/api'
-import { etaText, label, shortId, stamp, terminal } from '../lib/format'
+import { applyStatusEvents, etaText, label, shortId, stamp, terminal } from '../lib/format'
 import { connectStream, type StreamState } from '../lib/sse'
 import { center, type Answer, type Order, type OrderPage, type Point, type Snapshot, type TrackEvent } from '../lib/types'
 
@@ -74,7 +74,9 @@ function Tracking({ id }: { id: string }) {
         let event: TrackEvent
         try { event = JSON.parse(frame.data) as TrackEvent } catch { return true }
         if (event.order_id === id) {
-          setChanges((items) => items.some((item) => item.order_version === event.order_version) ? items : [...items.slice(-19), event])
+          if (frame.event === 'status') {
+            setChanges((items) => items.some((item) => item.order_version === event.order_version) ? items : [...items.slice(-19), event])
+          }
           void queryClient.invalidateQueries({ queryKey: [session?.actor.id, path] })
         }
       }
@@ -85,6 +87,9 @@ function Tracking({ id }: { id: string }) {
     return () => controller.abort()
   }, [id, path, retry, session?.actor.id, token])
   const order = server.data
+  const event = changes.at(-1)
+  const catchingUp = !!event && event.order_version > (snapshot?.order_version ?? 0)
+  const status = catchingUp ? event.status : snapshot?.status ?? order?.status
   const fit = useMemo(
     () => [pickup.data, order?.delivery_location].filter((point): point is Point => !!point),
     [order?.delivery_location, pickup.data],
@@ -93,28 +98,26 @@ function Tracking({ id }: { id: string }) {
     const result: MapMark[] = []
     if (pickup.data) result.push({ ...pickup.data, id: 'pickup', kind: 'pickup', name: 'Restaurant pickup' })
     if (order?.delivery_location) result.push({ ...order.delivery_location, id: 'destination', kind: 'delivery', name: 'Destination' })
-    if (snapshot?.location && snapshot.rider_online && !terminal(snapshot.status)) {
-      result.push({ ...snapshot.location, id: 'rider', kind: 'rider', name: 'Observed rider location' })
+    if (snapshot?.location && snapshot.rider_online && status && !terminal(status)) {
+      result.push({ ...snapshot.location, id: 'rider', kind: 'rider', name: 'Reported rider position' })
     }
     return result
-  }, [order, pickup.data, snapshot])
+  }, [order, pickup.data, snapshot, status])
   if (server.isError && !order) return <div className="page customer-theme narrow"><Link className="button" to="/customer"><ArrowLeft size={16} /> Orders</Link><ErrorBox error={server.error} /></div>
-  if (!order) return <div className="page customer-theme"><Loading /></div>
-  const status = changes.at(-1)?.order_version && changes.at(-1)!.order_version > (snapshot?.order_version ?? 0)
-    ? changes.at(-1)!.status : snapshot?.status ?? order.status
+  if (!order || !status) return <div className="page customer-theme"><Loading /></div>
   return <div className="page customer-theme"><Link className="text-link back" to="/customer"><ArrowLeft size={15} /> Your deliveries</Link>
     <div className="page-heading"><div><span className="eyebrow"><MapPin size={14} /> ORDER TRACKING</span><h1>Order #{shortId(id)}</h1><p className="order-id">{id}</p></div><Badge value={status} /></div>
     <div className="customer-grid"><div className="customer-main">
       <section className="panel tracker">
         <div className="panel-head"><div><h2><Clock3 size={17} /> Estimated arrival</h2><p>Server estimate</p></div>
-          <div className="eta">{status === 'DELIVERED' ? 'Delivered' : status === 'CANCELLED' ? 'Cancelled' : etaText(snapshot?.eta_seconds)}</div></div>
+          <div className="eta">{status === 'DELIVERED' ? 'Delivered' : status === 'CANCELLED' ? 'Cancelled' : catchingUp ? 'Updating…' : etaText(snapshot?.eta_seconds)}</div></div>
         <MapPanel markers={markers} fit={fit} title="Delivery area" />
         <div className="tracking-info"><Badge value={failure ? 'Disconnected' : connection} />
-          <span><Bike size={15} /> {snapshot?.rider_online === false ? 'Rider offline or stale' : snapshot?.location ? 'Observed GPS · ' + stamp(snapshot.location_timestamp) : 'Waiting for rider location'}</span>
+          <span><Bike size={15} /> {terminal(status) ? 'Tracking ended' : snapshot?.rider_online === false ? 'Rider offline or stale' : snapshot?.location ? (session?.demo ? 'Synthetic position · ' : 'Position update · ') + stamp(snapshot.location_timestamp) : 'Waiting for rider location'}</span>
           {failure != null && <button className="button" onClick={() => { setFailure(undefined); setRetry((value) => value + 1) }}><RefreshCw size={15} /> Reconnect</button>}</div>
         <ErrorBox error={failure} />
       </section>
-      <section className="panel"><div className="panel-head"><div><h2><Radio size={17} /> Order timeline</h2><p>Confirmed lifecycle transitions</p></div></div><Timeline order={order} /></section>
+      <section className="panel"><div className="panel-head"><div><h2><Radio size={17} /> Order timeline</h2><p>Confirmed lifecycle transitions</p></div></div><Timeline order={applyStatusEvents(order, status, changes)} /></section>
     </div><SupportPanel id={id} /></div>
   </div>
 }

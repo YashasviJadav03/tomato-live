@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
 import { SessionProvider } from '../app/session'
 import { Timeline } from '../components/ui'
+import { applyStatusEvents } from '../lib/format'
 import type { Order } from '../lib/types'
 import { Protect } from './access'
 import { SupportAnswer } from './customer'
@@ -34,6 +35,19 @@ test('shows actual grounded evidence and tools with missing ETA', () => {
   expect(screen.getByText('Payment is pending.')).toBeTruthy()
   expect(screen.getByText('ETA Unavailable')).toBeTruthy()
   expect(screen.getByText('get_order_snapshot')).toBeTruthy()
+})
+
+test('uses a persisted status event while the order read catches up', () => {
+  const order: Order = { id: 'order', status: 'READY', payment_status: 'SUCCEEDED', total: 100,
+    currency: 'INR', restaurant_id: 'restaurant', created_at: '2026-12-25T12:00:00Z',
+    updated_at: '2026-12-25T12:01:00Z' }
+  const occurredAt = '2026-12-25T12:02:00Z'
+  const timeline = applyStatusEvents(order, 'PICKED_UP', [
+    { order_id: 'order', order_version: 4, status: 'PICKED_UP', occurred_at: occurredAt },
+  ])
+  expect(timeline.picked_up_at).toBe(occurredAt)
+  expect(timeline.status).toBe('PICKED_UP')
+  expect(order.picked_up_at).toBeUndefined()
 })
 test('renders planner sequence and estimated batching savings', () => {
   render(<RouteResult plan={{ classification: 'BATCHED', reason: 'compatible', active_assignment_count: 2,
