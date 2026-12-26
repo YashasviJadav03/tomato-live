@@ -8,7 +8,9 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
 
+from app.api.console import router as console_router
 from app.api.health import router as health_router
+from app.api.web import mount_frontend
 from app.auth.passwords import PasswordVerifier
 from app.auth.router import router as auth_router
 from app.auth.security import TokenSigner
@@ -65,6 +67,7 @@ def create_app(
     app.add_exception_handler(HTTPException, http_error)
     app.add_exception_handler(PublicError, public_error)
     app.include_router(health_router)
+    app.include_router(console_router)
     app.include_router(auth_router)
     app.include_router(orders_router)
     app.include_router(tracking_router)
@@ -90,4 +93,5 @@ def create_app(
         ],
         expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
     )
+    mount_frontend(app)
     return app

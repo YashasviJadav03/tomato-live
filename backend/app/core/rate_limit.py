@@ -49,6 +49,11 @@ AUTH_CATEGORIES = {
     ("GET", "/api/auth/me"): "read",
     ("GET", "/api/admin/dispatch/pressure"): "read",
     ("GET", "/api/admin/orders/{id}/delay"): "read",
+    ("GET", "/api/console/orders"): "read",
+    ("GET", "/api/console/orders/{id}/pickup"): "read",
+    ("GET", "/api/console/overview"): "read",
+    ("GET", "/api/console/rider"): "read",
+    ("GET", "/api/console/dispatch/{id}"): "read",
     ("POST", "/api/support/ask"): "support",
 }
 

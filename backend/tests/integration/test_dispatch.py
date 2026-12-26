@@ -1298,3 +1298,77 @@ async def test_bonus_pressure_reservations_expiry_and_inactive_riders(
         result = await measure_pressure(session, dispatch.settings, CENTER)
     assert result.waiting_orders == 1 and result.available_slots == 0
     assert result.surge_level == "HIGH"
+
+
+async def test_console_reads_are_scoped_and_show_persisted_dispatch(
+    dispatch: DispatchFixture,
+) -> None:
+    stranger, admin = uuid4(), uuid4()
+    dispatch.riders.extend((stranger, admin))
+    async with dispatch.resources.sessions.begin() as session:
+        await session.execute(
+            insert(Actor).values(id=stranger, role=ActorRole.CUSTOMER, is_evaluation=True)
+        )
+        await session.execute(
+            insert(Actor).values(
+                id=admin,
+                role=ActorRole.ADMIN,
+                email=f"{admin.hex}@example.com",
+                password_hash=await hash_password(token_urlsafe(24)),
+            )
+        )
+    (rider,) = await dispatch.make_riders([1])
+    order, _ = await dispatch.make_orders(2)
+    result = await dispatch.work()
+    assert result.outcome == "offer_created"
+    customer_headers = dispatch.token(dispatch.customer, ActorRole.CUSTOMER)
+    stranger_headers = dispatch.token(stranger, ActorRole.CUSTOMER)
+    restaurant_headers = dispatch.token(dispatch.restaurant, ActorRole.RESTAURANT)
+    admin_headers = dispatch.token(admin, ActorRole.ADMIN)
+
+    listing = "/api/console/orders"
+    response = await dispatch.client.get(listing, headers=customer_headers, params={"limit": 1})
+    assert response.status_code == 200
+    assert response.json()["more"] and len(response.json()["items"]) == 1
+    assert "delivery_location" not in response.json()["items"][0]
+    response = await dispatch.client.get(listing, headers=restaurant_headers)
+    assert len(response.json()["items"]) == 2
+    response = await dispatch.client.get(listing, headers=stranger_headers)
+    assert response.status_code == 200 and response.json()["items"] == []
+    assert (await dispatch.client.get(listing, headers=dispatch.token(rider))).json()["items"] == []
+    assert (
+        await dispatch.client.get(listing, headers=admin_headers, params={"limit": 101})
+    ).status_code == 422
+
+    pickup = f"{listing}/{order}/pickup"
+    assert (await dispatch.client.get(pickup, headers=customer_headers)).json() == {
+        "lat": 23.0225,
+        "lng": 72.5714,
+    }
+    assert (await dispatch.client.get(pickup, headers=stranger_headers)).status_code == 404
+
+    overview_url = "/api/console/overview"
+    assert (await dispatch.client.get(overview_url, headers=customer_headers)).status_code == 403
+    overview = await dispatch.client.get(
+        overview_url, headers=admin_headers, params={"online": True}
+    )
+    assert overview.status_code == 200
+    assert overview.json()["pending_offers"] >= 1
+    assert (
+        next(row for row in overview.json()["riders"] if row["id"] == str(rider))["occupied"] == 1
+    )
+    response = await dispatch.client.get("/api/console/rider", headers=dispatch.token(rider))
+    assert response.status_code == 200
+    panel = response.json()
+    assert panel["rider"]["id"] == str(rider)
+    assert panel["rider"]["occupied"] == 1
+    assert len(panel["offers"]) == 1
+    offered_order = panel["offers"][0]["order_id"]
+    inspect_url = f"/api/console/dispatch/{offered_order}"
+    assert (await dispatch.client.get(inspect_url, headers=customer_headers)).status_code == 403
+    response = await dispatch.client.get(inspect_url, headers=admin_headers)
+    assert response.status_code == 200
+    detail = response.json()
+    assert detail["offers"][0]["expires_at"] == panel["offers"][0]["expires_at"]
+    assert any(event["kind"] == "dispatch.offer_created" for event in detail["events"])
+    assert "delivery_location" not in detail["order"]
