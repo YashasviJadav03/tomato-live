@@ -91,3 +91,16 @@ Ruff, formatting, mypy and 196 non-integration tests. The executor lacked
 the specified SSH identity and saved host entry. External HTTPS probes
 failed to connect. Codex did not execute the server installation, evaluator
 smoke, workloads, public bonus demonstrations or live model calls.
+
+
+## Phase 10 public verification and recovery
+
+The operator ran the Lightsail bootstrap and reported the passing small
+workload and resource snapshot. Codex checked external TLS, the live API
+schema against the local release, unauthenticated reads, CORS, readiness,
+frontend assets, browser rendering and GitHub Actions. It did not send
+orders or run a second simulator. After the operator reported losing SSH,
+Codex identified a progress-line parsing issue in its initial recovery
+instructions and supplied a corrected systemd helper. Bash syntax and
+aggregate parsing were tested locally. Execution on AWS and the FULL
+outcome remain unconfirmed.

@@ -1,13 +1,29 @@
 # Phase 10 Lightsail acceptance
 
-December 27, 2026 — External liveness and readiness requests failed to
-connect on TCP 443. No HTTP latency, throughput, restart, OOM, connection,
-CPU or memory measurements were obtained. No public bonus behavior was
-verified. The planned six-order and 300-order runs originate on the VPS
-through Caddy and must be labeled separately from external client results.
-The six persistent service limits total 1,632 MiB. This is a configured
-ceiling, not measured usage. Allow additional memory for the test client,
-Docker and Ubuntu.
+On December 27, 2026 the operator reported a passing six-order run on
+the Lightsail host through Caddy. The client used four riders, six customers,
+one restaurant, two tracking sessions and two support questions over a
+15-second arrival window. The bootstrap runs the release smoke first.
+
+| Operator snapshot after the small exercise | Observed |
+| --- | ---: |
+| RAM total / available | 1,905 / 994 MB |
+| Swap used | 0 MB |
+| Container restarts / OOM failures | 0 / 0 |
+| PostgreSQL connections | 6 |
+
+These are point observations. No peak RAM, CPU or latency values were
+reported. The six persistent service limits total 1,632 MiB. The test client
+shares the host and uses the Docker gateway with verified HTTPS. Separate
+external reads confirmed readiness with both dependencies up.
+
+The operator started the 300-order, 100-rider profile with a 120-second
+arrival window. SSH disconnected and completion is unconfirmed. Record deliveries during arrival and
+drain separately, timeouts, violations, unexpected responses, reconnects
+and latency percentiles from `~/tomato-runtime/evaluator.json`. Remote mode
+does not collect database invariant samples. A null field supplies no
+evidence of zero database violations. Keep local results below separate.
+
 
 # Phase 3 location measurements
 

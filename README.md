@@ -1,8 +1,12 @@
 # Tomato Live
 
-The [Lightsail deployment guide](docs/DEPLOYMENT.md#lightsail-handoff) targets
-[Tomato Live](https://tomato-live-prod.duckdns.org/) and
-[Swagger](https://tomato-live-prod.duckdns.org/docs). External acceptance is pending.
+[Live application](https://tomato-live-prod.duckdns.org/) ·
+[Swagger](https://tomato-live-prod.duckdns.org/docs) ·
+[OpenAPI](https://tomato-live-prod.duckdns.org/openapi.json) ·
+[Submission and verification](docs/SUBMISSION.md)
+
+The public Lightsail deployment serves application revision `26cb06a`.
+External checks on December 27 verified the frontend, API schema and readiness.
 
 Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 5 adds authenticated live order tracking with rider locations, baseline delivery ETA, and reconnect recovery. Phase 6 adds advisory two-order route optimization, geographic demand/supply pressure, and distributed Redis quotas (live verification pending). The [specification](docs/SPEC.md) records the external contract and remaining scope.
 
@@ -56,7 +60,7 @@ uv run --locked --env-file ../.env python -m app.cli.demo_accounts
 
 The command generates passwords in the ignored `.env.demo.json` at the repository root. Open that file locally and use the credential for the matching email. The accounts are `customer@example.com`, `restaurant@example.com`, `rider@example.com`, and `admin@example.com`. Rerunning the command verifies existing accounts and preserves their credentials. Run it against the local development database.
 
-Use `POST /api/auth/login` with an email and password. Copy the returned `access_token` into Swagger's **Authorize** dialog or send it in the `Authorization: Bearer <token>` header. `GET /api/auth/me` returns the current actor's ID, role, and applicable profile fields. Public evaluation demo account distribution is pending deployment.
+Use `POST /api/auth/login` with an email and password. Copy the returned `access_token` into Swagger's **Authorize** dialog or send it in the `Authorization: Bearer <token>` header. `GET /api/auth/me` returns the current actor's ID, role, and applicable profile fields. Use `POST /api/eval/actors` for synthetic evaluator credentials. Keep the returned tokens private.
 
 ## Evaluation actors
 
@@ -177,11 +181,10 @@ POSTGRES_DB=tomato_identity_test TOMATO_RUN_INTEGRATION=1 uv run --locked --env-
 - [x] Grounded customer support and admin delay inspection
 - [x] Configurable simulator and local evaluator workload
 - [x] Role-aware frontend, operations and engineering showcase
-- [ ] Deployed evaluator acceptance
+- [x] Public HTTPS, deployed release smoke and six-order workload
+- [ ] Full production evaluator result recorded
 
-**Deployment information** The public host is pending. The production Compose
-configuration, release image workflow and verification steps are in the
-[deployment guide](docs/DEPLOYMENT.md).
+See the [deployment guide](docs/DEPLOYMENT.md) for release and recovery steps.
 
 See [architecture](ARCHITECTURE.md), [specification](docs/SPEC.md), [phase status](docs/STATUS.md), and [AI usage](docs/AI_USAGE.md).
 

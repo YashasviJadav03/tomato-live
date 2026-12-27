@@ -345,7 +345,9 @@ volume names, network isolation and migration order. On the 2 GiB target it
 budgets eight API connections, two concurrent dispatch jobs and one publisher
 connection. PostgreSQL allows 35 connections with 128 MiB shared buffers and
 2 MiB work memory per operation. Redis retains its no-eviction policy with a
-64 MiB dataset limit. These settings await measurements on the host.
+64 MiB dataset limit. The operator reported a passing six-order exercise on this profile.
+[Production measurements](docs/PERFORMANCE.md#phase-10-lightsail-acceptance) document the snapshot and its limits.
+
 The following pool sizes describe the original 4 GiB profile.
 
 Caddy and the API share the edge network, and only Caddy maps public TCP

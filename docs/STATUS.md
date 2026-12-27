@@ -2,13 +2,16 @@
 
 ## Phase 10 public deployment — December 27, 2026
 
-The release at `26cb06a` passed GitHub Actions. Its GHCR manifest was accessible
-anonymously. The executor lacked the specified SSH key and saved host entry.
-The external liveness probe could not connect on TCP 443. The
-[browser SSH procedure](DEPLOYMENT.md#lightsail-handoff) is ready. Installation,
-public HTTPS, runtime revision, service health and evaluator acceptance remain
-unverified. The target remains the pinned release even when operations commits
-trigger new image builds.
+The [public application](https://tomato-live-prod.duckdns.org/) serves
+`26cb06a`. The operator completed the browser SSH bootstrap through the
+six-order pass. The script gates that run on the HTTPS release smoke.
+Independent external checks verified the deployed revision, frontend,
+Swagger, exact OpenAPI equality, authentication boundaries and both health
+routes. The earlier TCP 443 failure preceded installation.
+
+The SSH session closed after FULL started. Its result and public demonstrations of the three
+bonuses remain outstanding. See [submission evidence](SUBMISSION.md) and
+[production measurements](PERFORMANCE.md#phase-10-lightsail-acceptance).
 
 ## Phase 9B frontend — December 26, 2026
 

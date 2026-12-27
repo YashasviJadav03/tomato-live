@@ -34,26 +34,40 @@ Only choose FULL after external checks, smoke, six orders and review of
 persist synthetic actors and orders. Avoid overlapping or repeating runs in
 the same area because existing riders can receive the new offers.
 
-## Hosting decision
+## Active installation
 
-Use one always-running x86-64 Linux VPS with Docker Engine and Compose v2.
-Start with two vCPUs, 4 GiB RAM and persistent disk. Caddy terminates HTTPS and
-shares an edge network with the API. PostgreSQL with PostGIS and Redis use
-a separate internal network with no host port mappings. Run the API, dispatch
-worker, publisher and one-shot migrations from the same GHCR release digest.
+The 2 GB Lightsail installation is live. The December 27 external check
+confirmed the pinned revision and certificate. Keep the existing deployment
+running through January 31, 2027. Check DNS renewal, instance availability,
+disk use and backups throughout the evaluation period. A new CI image does
+not replace the running digest. The bootstrap above is for initial setup.
+Rerunning it stops writers and creates additional synthetic data.
 
-An existing authorized VPS with this capacity avoids another subscription.
-As a paid reference, DigitalOcean Basic lists the 2-vCPU, 4-GiB and 80-GiB
-configuration at US$24/month (US$0.03571/hour, monthly cap). Its optional
-weekly VM backup adds 20%. Reserve roughly US$30 for a late-December start
-through January 31 before tax, domain, backups and model charges. Pricing is
-an estimate, and sufficient balance, continued DNS control and persistent
-storage through January 31 still require confirmation.
-[Droplet pricing](https://www.digitalocean.com/pricing/droplets) ·
-[Backup pricing](https://www.digitalocean.com/pricing/backups)
+For read-only checks in browser SSH use the deployed configuration.
 
-The Lightsail target above uses the smaller profile. Its release digest is
-pinned in [the bootstrap](../deploy/lightsail.sh). Public health is pending.
+```bash
+cd "$HOME/tomato-runtime"
+sudo -n docker compose --env-file .env.production -f compose.production.yaml ps -a
+free -m
+tail -22 resource-samples.log
+```
+
+The 2 GB profile uses 128 MiB PostgreSQL shared buffers, a 35-connection
+limit, at most eight API connections, two dispatch jobs and one publisher
+connection. The larger defaults below apply to the unmodified Compose file.
+
+## Interrupted FULL exercise
+
+Use [the detached recovery helper](../deploy/recover-full.sh) as ubuntu.
+Run it by absolute path from the operations checkout. The original release
+tree predates this helper. It uses a transient systemd service and a lock.
+It checks running clients and saved output, including progress lines before
+the final JSON. A complete aggregate with `passed=false` is still a result.
+If the original file exists but no complete result or active client remains,
+the helper allows one recovery attempt. The original file is preserved.
+Inspect `~/tomato-runtime/full-progress.log` for samples and results.
+Post-run samples cannot reconstruct lost peaks. A recovery run adds synthetic
+data to the same database. Do not rerun the installer to resume the test.
 
 ## Release image
 
@@ -163,8 +177,7 @@ smoke leaves one synthetic delivered order for inspection. It verifies
 idempotency, signature rejection, signed payments and replay rejection,
 the genuine offer-expiry interval, reassignment, authenticated movement
 and ETA, cross-customer denials, Last-Event-ID, capacity release and support
-facts. The public bonus demonstrations and a controlled restart require the
-authorized deployment. Use the existing local bonus fixtures as their
+facts. Public bonus demonstrations remain outstanding. Use the existing local bonus fixtures as their
 reproduction guide. [Bonus measurements](PERFORMANCE.md#stand-alone-bonus-demonstrations)
 
 ## Operating the services

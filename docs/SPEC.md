@@ -8,7 +8,7 @@ Tomato processes 50,000 food delivery orders per day in one city. When food is r
 - Scope includes all mandatory and good-to-have requirements and all three bonuses. The additional differentiation items below are planned.
 - Develop December 21–25, 2026. Perform final verification December 26. Submit by December 27, 2026 at 11:59 PM IST. Keep deployment available through January 31, 2027.
 - The final Git repository must be public with genuine commits across five development days. Keep honest records of dates, benchmarks, tests, AI use and completion.
-- Phase 0 provides repository, tooling, service lifecycle, health, infrastructure, baseline migration and documentation. Business routes are future work.
+- [Public deployment evidence](SUBMISSION.md) records the December 27 release and distinguishes verified behavior from unresolved evaluator expectations.
 
 ## Approved stack
 
