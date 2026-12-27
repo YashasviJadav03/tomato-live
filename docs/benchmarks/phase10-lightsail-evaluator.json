@@ -1,0 +1,76 @@
+{
+  "configured_orders": 300,
+  "arrival_window_seconds": 120,
+  "riders": 100,
+  "seed": 3103,
+  "timed_out": false,
+  "observed_arrival_rate": 2.5,
+  "gps_rate_in_window": 19.78,
+  "assigned_in_window": 286,
+  "delivered_in_window": 246,
+  "delivered_in_drain": 54,
+  "counts": {
+    "http_5xx": 0,
+    "unexpected_429": 0,
+    "observer_ticks": 48,
+    "gps": 2839,
+    "gps_in_window": 2374,
+    "created": 300,
+    "created_in_window": 300,
+    "assignment_events": 20,
+    "eta_frames": 101,
+    "paid": 300,
+    "ready": 300,
+    "violations": 0,
+    "assigned": 300,
+    "picked_up": 300,
+    "delivered": 300,
+    "terminal": 20,
+    "support_verified": 12,
+    "support_mismatch": 0,
+    "support_deterministic_fallback": 12,
+    "cross_customer_denials": 1,
+    "reconnect_verified": 1
+  },
+  "db_peak_violations": null,
+  "latency_percentiles": {
+    "gps_http_ms": {
+      "p50": 497.71,
+      "p95": 2552.05,
+      "p99": 3425.86
+    },
+    "status_to_sse_ms": {
+      "p50": 272.86,
+      "p95": 539.87,
+      "p99": 706.81
+    },
+    "ready_to_observed_offer_ms": {
+      "p50": 2003.6,
+      "p95": 3877.49,
+      "p99": 4856.25
+    },
+    "accept_http_ms": {
+      "p50": 367.71,
+      "p95": 663.33,
+      "p99": 922.29
+    },
+    "ready_to_assignment_ms": {
+      "p50": 2460.37,
+      "p95": 4450.62,
+      "p99": 5647.17
+    },
+    "gps_to_sse_ms": {
+      "p50": 211.87,
+      "p95": 3995.46,
+      "p99": 4675.43
+    },
+    "support_http_ms": {
+      "p50": 17.62,
+      "p95": 23.12,
+      "p99": 23.12
+    }
+  },
+  "database": null,
+  "operations_peaks": {},
+  "passed": true
+}

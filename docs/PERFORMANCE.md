@@ -1,5 +1,80 @@
 # Phase 10 Lightsail acceptance
 
+## Completed AWS production-host evaluator workload
+
+On December 27, 2026, the operator ran the existing recovery helper on the
+deployed Ubuntu 24.04 Lightsail host in Sydney. The logs reported exit 0
+and a completed aggregate. The operator-supplied [aggregate JSON](benchmarks/phase10-lightsail-evaluator.json)
+reports `passed: true` with no timeout. The in-host client reached Caddy
+through the Docker gateway over verified HTTPS. These latencies include
+competition for resources on the instance and exclude a customer WAN path.
+
+The host has 2 vCPUs, 2 GB RAM, a 60 GB SSD and 2 GB configured swap.
+The profile scheduled 300 orders and 100 capacity-two riders across
+120 seconds with seed 3103 and a five-second GPS interval.
+
+| Production-host workload | Observed |
+| --- | ---: |
+| Orders created during arrival | 300 at 2.50/s |
+| Assigned during arrival | 286 |
+| Delivered during arrival / drain | 246 / 54 |
+| Per-stage totals after drain | 300 created, paid, READY, assigned, picked up and delivered |
+| Accepted GPS updates | 2,839 total, 2,374 in-window at 19.78/s |
+| Tracking | 20 assignment events, 101 ETA frames, 20 terminal events |
+| Reconnect and authorization | 1 verified reconnect, 1 cross-customer denial |
+| Support | 12 verified deterministic fallback answers, 0 mismatches |
+| Unexpected HTTP 429 / 5xx | 0 / 0 |
+| Simulator-observed violations | 0 |
+
+Production-host latency in milliseconds.
+
+| Metric | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| `gps_http_ms` | 497.71 | 2552.05 | 3425.86 |
+| `status_to_sse_ms` | 272.86 | 539.87 | 706.81 |
+| `ready_to_observed_offer_ms` | 2003.60 | 3877.49 | 4856.25 |
+| `accept_http_ms` | 367.71 | 663.33 | 922.29 |
+| `ready_to_assignment_ms` | 2460.37 | 4450.62 | 5647.17 |
+| `gps_to_sse_ms` | 211.87 | 3995.46 | 4675.43 |
+| `support_http_ms` | 17.62 | 23.12 | 23.12 |
+
+Offer observation includes rider polling. The aggregate has null
+`db_peak_violations` and `database` fields and an empty `operations_peaks`
+object. READY-to-persisted-offer latency, production database invariant
+counts and peak resource use are unavailable. This run does not establish
+sustained capacity at 50,000 daily orders.
+
+| Operator snapshot at monitoring end | Observed |
+| --- | ---: |
+| RAM total / used / available | 1,905 / 893 / 1,012 MB |
+| Swap total / used | 2,047 / 0 MB |
+| PostgreSQL connections | 10 |
+| Container restarts / OOM failures | 0 / 0 |
+| Persistent services running | 6 |
+
+The API, Caddy, PostgreSQL, Redis, dispatch worker and outbox publisher
+were running at this point-in-time snapshot.
+
+### Comparison with Phase 8
+
+Both evaluator profiles scheduled 300 orders and 100 riders across
+120 seconds. Hardware, transport and surrounding workload differed.
+The comparison describes observed results.
+
+| Measure | Phase 8 local | Phase 10 production-host |
+| --- | ---: | ---: |
+| Created during arrival | 300 | 300 |
+| Assigned during arrival | 280 | 286 |
+| Delivered during arrival / drain | 238 / 62 | 246 / 54 |
+| In-window GPS updates per second | 17.81 | 19.78 |
+| READY to observed offer p99 | 9,297 ms | 4,856.25 ms |
+| READY to assignment p99 | 9,953 ms | 5,647.17 ms |
+| Status to SSE p99 | 519.06 ms | 706.81 ms |
+
+## Earlier six-order Lightsail smoke
+
+
+
 On December 27, 2026 the operator reported a passing six-order run on
 the Lightsail host through Caddy. The client used four riders, six customers,
 one restaurant, two tracking sessions and two support questions over a
@@ -16,25 +91,6 @@ These are point observations. No peak RAM, CPU or latency values were
 reported. The six persistent service limits total 1,632 MiB. The test client
 shares the host and uses the Docker gateway with verified HTTPS. Separate
 external reads confirmed readiness with both dependencies up.
-
-The operator started the 300-order, 100-rider profile with a 120-second
-arrival window. The initial SSH session disconnected. The operator later
-reported that recovery monitoring reached `DONE` and all six persistent
-services were running.
-
-| Operator snapshot at monitoring end | Observed |
-| --- | ---: |
-| RAM total / available | 1,905 / 1,012 MB |
-| Swap used | 0 MB |
-| PostgreSQL connections | 10 |
-| Container restarts / OOM failures | 0 / 0 |
-
-This is a point-in-time snapshot. The aggregate simulator JSON is pending.
-Record deliveries in the arrival and drain windows, timeouts, responses,
-violations, reconnects and latency percentiles once the actual aggregate
-is available. Remote mode omits database invariant samples, so a null
-field does not establish that database invariants were checked.
-
 
 # Phase 3 location measurements
 
