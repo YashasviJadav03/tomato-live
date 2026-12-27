@@ -1,3 +1,14 @@
+# Phase 10 Lightsail acceptance
+
+December 27, 2026 — External liveness and readiness requests failed to
+connect on TCP 443. No HTTP latency, throughput, restart, OOM, connection,
+CPU or memory measurements were obtained. No public bonus behavior was
+verified. The planned six-order and 300-order runs originate on the VPS
+through Caddy and must be labeled separately from external client results.
+The six persistent service limits total 1,632 MiB. This is a configured
+ceiling, not measured usage. Allow additional memory for the test client,
+Docker and Ubuntu.
+
 # Phase 3 location measurements
 
 Measurements were taken locally on Windows using Docker Desktop, PostgreSQL 16/PostGIS 3.5, and a loopback API. HTTP timings include authentication, network, validation and the database commit. Actor provisioning and verification queries are outside the timed request paths. Percentiles use nearest-rank samples. These runs measure local behavior only.

@@ -81,3 +81,13 @@ backend, and updated setup and deployment documentation. Screenshots are
 from the running application. The engineering showcase uses measured
 Phase 8 results labeled as local. No public deployment or live provider
 run was recorded.
+
+## Phase 10 Lightsail handoff — December 27, 2026
+
+Codex reviewed the pinned release and prepared the browser SSH script,
+resource settings and operating notes. It verified anonymous GHCR manifest
+access, shell and embedded Python syntax, generated Compose configuration,
+Ruff, formatting, mypy and 196 non-integration tests. The executor lacked
+the specified SSH identity and saved host entry. External HTTPS probes
+failed to connect. Codex did not execute the server installation, evaluator
+smoke, workloads, public bonus demonstrations or live model calls.

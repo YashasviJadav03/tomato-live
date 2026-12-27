@@ -1,5 +1,15 @@
 # Phase status
 
+## Phase 10 public deployment — December 27, 2026
+
+The release at `26cb06a` passed GitHub Actions. Its GHCR manifest was accessible
+anonymously. The executor lacked the specified SSH key and saved host entry.
+The external liveness probe could not connect on TCP 443. The
+[browser SSH procedure](DEPLOYMENT.md#lightsail-handoff) is ready. Installation,
+public HTTPS, runtime revision, service health and evaluator acceptance remain
+unverified. The target remains the pinned release even when operations commits
+trigger new image builds.
+
 ## Phase 9B frontend — December 26, 2026
 
 - Added role-aware browser workspaces for operations, customers, riders and restaurants, plus synthetic onboarding and a benchmark-backed engineering page.

@@ -1,5 +1,39 @@
 # Production deployment
 
+## Lightsail handoff
+
+Use the existing Ubuntu instance in ap-southeast-2a. The target is
+[tomato-live-prod.duckdns.org](https://tomato-live-prod.duckdns.org/).
+Confirm TCP 80 and 443 are allowed and keep 5432, 6379 and 8000 closed.
+In Lightsail browser SSH as ubuntu run the checksum-pinned bootstrap below.
+
+```bash
+cd "$HOME" &&
+curl -fsSLo tomato-start.sh https://raw.githubusercontent.com/YashasviJadav03/tomato-live/34a0d2ea9c83a88818c98ac6015fdb15c3d20922/deploy/lightsail.sh &&
+echo 'c7cfa851e3072bcc766e25b2a031a2e1a2ef917129da8c404ffb84558bbf19eb  tomato-start.sh' | sha256sum -c - &&
+bash tomato-start.sh
+```
+
+The script checks the supplied host fingerprint, installs missing dependencies
+and creates 2 GiB persistent swap only on an eligible ext4 root with sufficient
+space and no configured swap. It exports deployment files from the verified
+revision into `~/tomato-runtime`. Use this directory and `sudo -n docker`
+for subsequent Compose operations. Keep the original runtime environment
+file with the database volumes. Never regenerate passwords for existing data.
+
+At the hidden prompts enter the ACME contact and the exact value of
+`COMPETITION_PAYMENT_WEBHOOK_SECRET` from the local ignored environment,
+without dotenv delimiters. No provider credential was identified, so
+support defaults to deterministic responses. Keep the terminal open until
+testing ends. Services run detached with restart policies.
+
+The in-host client verifies TLS through the Docker host gateway. Separately
+check all five routes from outside AWS, the revision header and the JS asset.
+Only choose FULL after external checks, smoke, six orders and review of
+`resource-samples.log`. Leave the prompt open during that review. The tests
+persist synthetic actors and orders. Avoid overlapping or repeating runs in
+the same area because existing riders can receive the new offers.
+
 ## Hosting decision
 
 Use one always-running x86-64 Linux VPS with Docker Engine and Compose v2.
@@ -18,9 +52,8 @@ storage through January 31 still require confirmation.
 [Droplet pricing](https://www.digitalocean.com/pricing/droplets) ·
 [Backup pricing](https://www.digitalocean.com/pricing/backups)
 
-Until external hosting access is provided, the application URL, Swagger URL
-and deployment digest are pending. On the selected host, the API and docs will
-use `https://<public-host>` and `https://<public-host>/docs`.
+The Lightsail target above uses the smaller profile. Its release digest is
+pinned in [the bootstrap](../deploy/lightsail.sh). Public health is pending.
 
 ## Release image
 

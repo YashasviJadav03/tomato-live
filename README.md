@@ -1,5 +1,9 @@
 # Tomato Live
 
+The [Lightsail deployment guide](docs/DEPLOYMENT.md#lightsail-handoff) targets
+[Tomato Live](https://tomato-live-prod.duckdns.org/) and
+[Swagger](https://tomato-live-prod.duckdns.org/docs). External acceptance is pending.
+
 Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 5 adds authenticated live order tracking with rider locations, baseline delivery ETA, and reconnect recovery. Phase 6 adds advisory two-order route optimization, geographic demand/supply pressure, and distributed Redis quotas (live verification pending). The [specification](docs/SPEC.md) records the external contract and remaining scope.
 
 ## Stack

@@ -339,6 +339,15 @@ deliberate faults from distorting steady-state measurements. See the
 
 ## Phase 9A production topology
 
+The Phase 10 Lightsail procedure generates a smaller configuration in
+`~/tomato-runtime` from the pinned Git tree. It preserves Compose project and
+volume names, network isolation and migration order. On the 2 GiB target it
+budgets eight API connections, two concurrent dispatch jobs and one publisher
+connection. PostgreSQL allows 35 connections with 128 MiB shared buffers and
+2 MiB work memory per operation. Redis retains its no-eviction policy with a
+64 MiB dataset limit. These settings await measurements on the host.
+The following pool sizes describe the original 4 GiB profile.
+
 Caddy and the API share the edge network, and only Caddy maps public TCP
 ports. The API, worker, publisher, migrations and data services share the
 internal data network. Caddy resets the forwarded peer address. Uvicorn
