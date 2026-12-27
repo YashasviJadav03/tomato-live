@@ -20,6 +20,21 @@ flowchart LR
 
 The modular monolith keeps HTTP adaptation, domain rules and database transactions within one backend. Rider location, indexed candidate selection, concurrent offers, fulfillment and customer tracking are operational locally. Routes validate and authorize. Application services own domain rules and transaction boundaries. The worker runs as a separate process and shares settings and transaction logic. HTTP handlers record READY and enqueue work within the same transaction.
 
+### Public system context
+
+```mermaid
+flowchart LR
+    Roles["Customer, rider, restaurant, operator"] --> Browser["Role workspaces in browser"]
+    Browser --> Caddy["Public HTTPS on Caddy"]
+    Evaluator["Evaluator HTTP and signed payment client"] --> Caddy
+    Caddy --> App["React assets and FastAPI"]
+    App -. "Optional provider call with scoped facts" .-> Model["External model disabled in production"]
+```
+
+The public application's runtime revision and topology are recorded in the
+[deployment runbook](docs/DEPLOYMENT.md#active-installation). The web UI,
+evaluator APIs and Swagger share one origin.
+
 ## Implemented foundation
 
 The application factory reads environment settings and opens engine and Redis clients on lifespan startup. Connections are lazy, letting liveness report that the process is running during dependency outages. Request readiness probes run concurrently with independent time budgets. Failed dependencies return only status labels. Context middleware generates or propagates a bounded request ID, normalizes unexpected HTTP failures and logs structured events without payloads or exception messages. Configure Uvicorn with access logging disabled to keep URL and query values out of logs. CORS uses explicit origins and Starlette handles protocol preflight responses.
@@ -92,6 +107,32 @@ The deferred order foreign key allows reserving a UUID and a complete HTTP snaps
 Payments and status changes lock the order row first and then inspect current state. Payment uses a global provider event primary key and a unique successful payment per order. The verified body digest is audit data. The webhook verifies the original bytes with the standard Python HMAC implementation before parsing or opening a business transaction. [Python HMAC documentation](https://docs.python.org/3.12/library/hmac.html)
 
 The order version increases for each committed payment, lifecycle change, or recorded dispatch decision. Status history records lifecycle transitions and can have version gaps. The outbox uniquely keys order plus version. READY inserts the job in the same transaction as the new state, history, and outbox, so a failure cannot leave an undispatchable READY order. A single row per order can be leased, rescheduled, or reclaimed later. Partial indexes cover pending work and expiring leases.
+
+### Payment transaction sequence
+
+```mermaid
+sequenceDiagram
+    participant Evaluator as Authorized mock signer
+    participant API as Payment webhook
+    participant DB as PostgreSQL
+    Evaluator->>API: Send exact body and timestamp signature
+    API->>API: Validate timestamp, HMAC and body schema
+    API->>DB: Begin transaction and lock order
+    API->>DB: Check order amount and claim unique provider event
+    alt Valid current event
+        API->>DB: Update payment state and append order event
+        API->>DB: Commit together
+        API-->>Evaluator: Payment result
+    else Invalid or duplicate event
+        API-->>Evaluator: Error envelope
+    end
+```
+
+Checkout and the webhook use integer minor units. Cancelling and paying
+serialize on the same order row. If payment succeeds on an order already
+cancelled, or a paid order is subsequently cancelled, the service records
+refund review. The mock workflow leaves refunds to review.
+[Webhook service](backend/app/payments/service.py) · [Order transitions](backend/app/orders/service.py)
 
 ## Delivery data model
 
@@ -271,6 +312,20 @@ A database-backed queue lets READY and job creation commit together and reduces 
 
 Keep decisions auditable through a dispatch timeline and durable order events. For batching, compare additional travel and enforce pickup/delivery precedence and detour bounds. For surge, adapt radius and retry priority while maintaining nearest eligible ordering within the search set. Preserve the same transaction guarantees as dispatch grows.
 
+### Failure modes and growth
+
+| Failure or constraint | Recovery or next measurement |
+| --- | --- |
+| Worker stops while it owns a claim | PostgreSQL rolls back incomplete work and expired leases can be reclaimed. A fence rejects a stale completion. |
+| Redis wakes are lost | SSE reconciles durable versions. The quota outage policy depends on endpoint category. |
+| PostgreSQL is unavailable | Readiness fails. Restore connectivity first and use the backup runbook if data is lost. |
+| One host reaches a capacity limit | Track queue age, lock waits, PostGIS write cost, API pool use, SSE count, CPU and memory. Budget independent pools before adding replicas. |
+| One host becomes a reliability limit | Move PostgreSQL and Redis to separate failure domains and horizontally scale API, worker and publisher while retaining the same locking and replay rules. |
+
+The 50,000/day target is a sizing input. The [public benchmark](docs/PERFORMANCE.md#completed-aws-production-host-evaluator-workload)
+measured a short production-host burst with drain. It supplies no peak usage
+or geographically independent customer latencies.
+
 ## Phase 6 advisory optimization and protection
 
 The route planner enumerates precedence-valid sequences for precisely two accepted orders. It compares against oldest-accepted-first sequential fulfillment, estimates each leg using the existing geodesic/road multiplier and effective speed, and adds handling at every outstanding pickup. The route is derived from assignment membership and current state, never stored as a second fulfillment truth. Offer creation inspects valid provisional commitments under the existing rider lock; acceptance recomputes accepted commitments and records only aggregate decision metadata in its existing order event. No other order rows are locked. The rider route endpoint recomputes on read; a movement, pickup, delivery or assignment conversion consequently changes the remaining plan without enforcing its stop order. Over-capacity-two routes remain sequential, without restricting configured capacity. Tracking checks active count in its snapshot and obtains a bounded three-row projection only for a potential pair; only the tracked order's ETA crosses the customer boundary. Reconciliation emits an unversioned snapshot when just the ETA changes.
@@ -348,7 +403,7 @@ connection. PostgreSQL allows 35 connections with 128 MiB shared buffers and
 64 MiB dataset limit. The operator reported a passing six-order exercise on this profile.
 [Production measurements](docs/PERFORMANCE.md#phase-10-lightsail-acceptance) document the snapshot and its limits.
 The [submission evidence and walkthrough](docs/SUBMISSION.md) identify the
-running image, public checks and the evidence still pending for the full run.
+running image, public checks and the completed production-host aggregate.
 
 The following pool sizes describe the original 4 GiB profile.
 

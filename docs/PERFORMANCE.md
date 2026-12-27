@@ -69,7 +69,7 @@ The comparison describes observed results.
 | In-window GPS updates per second | 17.81 | 19.78 |
 | READY to observed offer p99 | 9,297 ms | 4,856.25 ms |
 | READY to assignment p99 | 9,953 ms | 5,647.17 ms |
-| Status to SSE p99 | 519.06 ms | 706.81 ms |
+| Status to SSE p99 | 519 ms | 706.81 ms |
 
 ## Earlier six-order Lightsail smoke
 
