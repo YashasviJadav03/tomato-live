@@ -72,7 +72,7 @@ Evaluation actor request
 {
   "riders": 100,
   "restaurants": 10,
-  "customers": 300,
+  "customers": 200,
   "near": {"lat": 23.0225, "lng": 72.5714},
   "rider_capacity": 2
 }

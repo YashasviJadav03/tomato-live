@@ -18,11 +18,22 @@ shares the host and uses the Docker gateway with verified HTTPS. Separate
 external reads confirmed readiness with both dependencies up.
 
 The operator started the 300-order, 100-rider profile with a 120-second
-arrival window. SSH disconnected and completion is unconfirmed. Record deliveries during arrival and
-drain separately, timeouts, violations, unexpected responses, reconnects
-and latency percentiles from `~/tomato-runtime/evaluator.json`. Remote mode
-does not collect database invariant samples. A null field supplies no
-evidence of zero database violations. Keep local results below separate.
+arrival window. The initial SSH session disconnected. The operator later
+reported that recovery monitoring reached `DONE` and all six persistent
+services were running.
+
+| Operator snapshot at monitoring end | Observed |
+| --- | ---: |
+| RAM total / available | 1,905 / 1,012 MB |
+| Swap used | 0 MB |
+| PostgreSQL connections | 10 |
+| Container restarts / OOM failures | 0 / 0 |
+
+This is a point-in-time snapshot. The aggregate simulator JSON is pending.
+Record deliveries in the arrival and drain windows, timeouts, responses,
+violations, reconnects and latency percentiles once the actual aggregate
+is available. Remote mode omits database invariant samples, so a null
+field does not establish that database invariants were checked.
 
 
 # Phase 3 location measurements

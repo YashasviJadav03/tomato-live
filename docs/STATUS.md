@@ -9,8 +9,10 @@ Independent external checks verified the deployed revision, frontend,
 Swagger, exact OpenAPI equality, authentication boundaries and both health
 routes. The earlier TCP 443 failure preceded installation.
 
-The SSH session closed after FULL started. Its result and public demonstrations of the three
-bonuses remain outstanding. See [submission evidence](SUBMISSION.md) and
+The operator reported that recovery monitoring reached `DONE` and all six
+persistent services were running. The aggregate JSON is pending, so the FULL
+result remains unconfirmed. Public behavioral demonstrations of the three
+bonuses also remain pending. See [submission evidence](SUBMISSION.md) and
 [production measurements](PERFORMANCE.md#phase-10-lightsail-acceptance).
 
 ## Phase 9B frontend — December 26, 2026

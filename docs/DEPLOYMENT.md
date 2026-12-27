@@ -56,7 +56,12 @@ The 2 GB profile uses 128 MiB PostgreSQL shared buffers, a 35-connection
 limit, at most eight API connections, two dispatch jobs and one publisher
 connection. The larger defaults below apply to the unmodified Compose file.
 
-## Interrupted FULL exercise
+## FULL exercise evidence
+
+The operator reported that recovery monitoring reached `DONE`. Preserve
+the existing release and saved outputs. Review the aggregate JSON when it
+is available. The following notes describe the recovery procedure used
+for the interrupted exercise.
 
 Use [the detached recovery helper](../deploy/recover-full.sh) as ubuntu.
 Run it by absolute path from the operations checkout. The original release

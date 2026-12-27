@@ -8,7 +8,7 @@
 The public Lightsail deployment serves application revision `26cb06a`.
 External checks on December 27 verified the frontend, API schema and readiness.
 
-Tomato Live is a delivery dispatch and customer tracking backend for a city handling 50,000 orders per day. Phase 5 adds authenticated live order tracking with rider locations, baseline delivery ETA, and reconnect recovery. Phase 6 adds advisory two-order route optimization, geographic demand/supply pressure, and distributed Redis quotas (live verification pending). The [specification](docs/SPEC.md) records the external contract and remaining scope.
+Tomato Live handles delivery dispatch and customer tracking for a city processing 50,000 orders per day. It provides authenticated tracking with rider locations, ETA and reconnect recovery, plus route batching, surge-aware dispatch and Redis quotas. The [submission matrix](docs/SUBMISSION.md#feature-verification-matrix) distinguishes public, operator-reported and local evidence. The [specification](docs/SPEC.md) records the evaluator contract.
 
 ## Stack
 

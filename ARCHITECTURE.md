@@ -347,6 +347,8 @@ connection. PostgreSQL allows 35 connections with 128 MiB shared buffers and
 2 MiB work memory per operation. Redis retains its no-eviction policy with a
 64 MiB dataset limit. The operator reported a passing six-order exercise on this profile.
 [Production measurements](docs/PERFORMANCE.md#phase-10-lightsail-acceptance) document the snapshot and its limits.
+The [submission evidence and walkthrough](docs/SUBMISSION.md) identify the
+running image, public checks and the evidence still pending for the full run.
 
 The following pool sizes describe the original 4 GiB profile.
 

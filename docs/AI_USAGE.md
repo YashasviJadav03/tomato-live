@@ -102,5 +102,14 @@ frontend assets, browser rendering and GitHub Actions. It did not send
 orders or run a second simulator. After the operator reported losing SSH,
 Codex identified a progress-line parsing issue in its initial recovery
 instructions and supplied a corrected systemd helper. Bash syntax and
-aggregate parsing were tested locally. Execution on AWS and the FULL
-outcome remain unconfirmed.
+aggregate parsing were tested locally.
+
+## Phase 10 closeout and submission preparation
+
+The operator supplied the recovery-monitor completion and final resource
+snapshot. Codex pulled the latest GitHub commits and verified the live
+HTTPS routes, rendered Chromium pages, exact OpenAPI match, authorization
+boundaries, hosted CI and redacted Git history checks. Codex prepared the
+feature matrix and technical walkthrough. This review used read-only
+production access. The FULL aggregate is still pending, and no new
+simulation, deployment, restart or live model invocation was performed.
