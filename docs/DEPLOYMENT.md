@@ -58,21 +58,19 @@ connection. The larger defaults below apply to the unmodified Compose file.
 
 ## FULL exercise evidence
 
-The operator reported that recovery monitoring reached `DONE`. Preserve
-the existing release and saved outputs. Review the aggregate JSON when it
-is available. The following notes describe the recovery procedure used
-for the interrupted exercise.
+The operator supplied the complete passing evaluator aggregate and confirmed
+that recovery monitoring reached `DONE`. The existing installation delivered
+246 orders in the 120-second arrival window and another 54 in drain. Read
+[the benchmark and resource snapshot](PERFORMANCE.md#completed-aws-production-host-evaluator-workload)
+and [the original aggregate fields](benchmarks/phase10-lightsail-evaluator.json).
+The application release remains pinned.
 
-Use [the detached recovery helper](../deploy/recover-full.sh) as ubuntu.
-Run it by absolute path from the operations checkout. The original release
-tree predates this helper. It uses a transient systemd service and a lock.
-It checks running clients and saved output, including progress lines before
-the final JSON. A complete aggregate with `passed=false` is still a result.
-If the original file exists but no complete result or active client remains,
-the helper allows one recovery attempt. The original file is preserved.
-Inspect `~/tomato-runtime/full-progress.log` for samples and results.
-Post-run samples cannot reconstruct lost peaks. A recovery run adds synthetic
-data to the same database. Do not rerun the installer to resume the test.
+The [detached recovery helper](../deploy/recover-full.sh) is retained as
+historical operations tooling. It used a transient systemd unit and a lock,
+preserved the interrupted output and inspected full JSON after progress lines.
+The collection window ended. Preserve the existing outputs and use health
+checks for ongoing observation. The aggregate cannot reconstruct peaks or
+production database invariant counts.
 
 ## Release image
 

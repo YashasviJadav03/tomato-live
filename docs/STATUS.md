@@ -1,19 +1,21 @@
 # Phase status
 
-## Phase 10 public deployment — December 27, 2026
+## Phase 10 complete and Phase 11 submission packet ready — December 27, 2026
 
-The [public application](https://tomato-live-prod.duckdns.org/) serves
-`26cb06a`. The operator completed the browser SSH bootstrap through the
-six-order pass. The script gates that run on the HTTPS release smoke.
-Independent external checks verified the deployed revision, frontend,
-Swagger, exact OpenAPI equality, authentication boundaries and both health
-routes. The earlier TCP 443 failure preceded installation.
+The [public application](https://tomato-live-prod.duckdns.org/) serves `26cb06a`.
+External TLS, desktop and mobile Chromium, readiness and the exact OpenAPI
+comparison passed. Ten evaluator operations are present. Protected anonymous
+reads were denied, and a rejected CORS preflight returned 400.
 
-The operator reported that recovery monitoring reached `DONE` and all six
-persistent services were running. The aggregate JSON is pending, so the FULL
-result remains unconfirmed. Public behavioral demonstrations of the three
-bonuses also remain pending. See [submission evidence](SUBMISSION.md) and
-[production measurements](PERFORMANCE.md#phase-10-lightsail-acceptance).
+The operator supplied the passing AWS production-host aggregate after
+recovery. All 300 orders were delivered, 246 during arrival and 54 during
+drain. The simulator observed zero violations. All six persistent services
+were running at the final snapshot. [Full measurement record](PERFORMANCE.md#completed-aws-production-host-evaluator-workload)
+
+The [submission packet](SUBMISSION.md) and [walkthrough](WALKTHROUGH.md) are
+ready for manual submission. Production database audit, external-model
+behavior and separate public bonus demonstrations remain unverified. The
+live release is pinned.
 
 ## Phase 9B frontend — December 26, 2026
 
@@ -69,7 +71,7 @@ bonuses also remain pending. See [submission evidence](SUBMISSION.md) and
 - The final live workload held 100 streams and accepted 600 GPS requests at 20/s for 30 seconds. It observed all 600 location revisions and 200 status events, with zero missing terminal events, duplicate or regressing revisions, or unexpected disconnects.
 - The final matched ingestion controls sustained 19.99 requests/s on Phase 4B and 20.00 requests/s on Phase 5, with HTTP p99 of 100.99 ms and 108.44 ms, respectively. An earlier run showed higher tails. [Benchmark details](PERFORMANCE.md#phase-5-realtime-tracking)
 
-## Open questions and next phase
+## Historical Phase 5 open questions and next phase
 
 - Confirm evaluator expectations for SSE payloads, replay semantics and deployment proxy behavior. ETA parameters are baseline estimates and measurements are local.
 - Phase 6 can reuse `find_eligible_rider`, `lock_rider`, `occupied_slots` and `DeliveryAssignment` for batching and surge decisions, plus the current geography and per-leg ETA inputs. Distributed rate limiting can share the Redis client while keeping its keys and outage policy explicit.

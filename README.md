@@ -3,16 +3,76 @@
 [Live application](https://tomato-live-prod.duckdns.org/) ·
 [Swagger](https://tomato-live-prod.duckdns.org/docs) ·
 [OpenAPI](https://tomato-live-prod.duckdns.org/openapi.json) ·
-[Submission and verification](docs/SUBMISSION.md)
+[Public repository](https://github.com/YashasviJadav03/tomato-live)
 
-The public Lightsail deployment serves application revision `26cb06a`.
-External checks on December 27 verified the frontend, API schema and readiness.
+[Architecture](ARCHITECTURE.md) · [Performance](docs/PERFORMANCE.md#completed-aws-production-host-evaluator-workload) ·
+[Submission and verification](docs/SUBMISSION.md) · [AI usage](docs/AI_USAGE.md)
 
-Tomato Live handles delivery dispatch and customer tracking for a city processing 50,000 orders per day. It provides authenticated tracking with rider locations, ETA and reconnect recovery, plus route batching, surge-aware dispatch and Redis quotas. The [submission matrix](docs/SUBMISSION.md#feature-verification-matrix) distinguishes public, operator-reported and local evidence. The [specification](docs/SPEC.md) records the evaluator contract.
+Tomato Live dispatches food delivery orders to nearby eligible riders and streams
+rider movement and ETA to customers. The system is designed for a city with a
+50,000-orders-per-day planning target. The public AWS Lightsail release
+`26cb06a` passed external HTTPS, frontend, schema and readiness checks.
+
+## Production benchmark highlights
+
+The AWS production-host evaluator run used 100 riders and created 300 orders
+in 120 seconds. [Aggregate and measurement limits](docs/PERFORMANCE.md#completed-aws-production-host-evaluator-workload)
+
+| Measure | Result |
+| --- | ---: |
+| Delivered during arrival / after arrival during drain | 246 / 54 |
+| GPS updates accepted per second during arrival | 19.78 |
+| READY to rider-observed offer p99 | 4.86 s |
+| READY to assignment p99 | 5.65 s |
+| HTTP 5xx / unexpected 429s / simulator-observed violations | 0 / 0 / 0 |
+
+The simulator ran on the deployment host over HTTPS. Production database audit
+and peak metrics are unavailable. The 50,000-order planning target remains
+outside this benchmark.
+
+## Screenshots
+
+| Live operations | Customer tracking | Engineering |
+| --- | --- | --- |
+| ![Operations dashboard](docs/screenshots/operations-live.png) | ![Customer tracking on mobile](docs/screenshots/tracking-mobile.png) | ![Engineering showcase](docs/screenshots/engineering.png) |
+
+These existing local captures use synthetic accounts and orders.
+
+## Architecture overview
+
+```mermaid
+flowchart LR
+    Clients["Customer, rider, restaurant, operator"] --> Proxy["Caddy"]
+    Proxy --> API["FastAPI and React SPA"]
+    API --> DB[("PostgreSQL and PostGIS")]
+    Worker["Dispatch worker"] --> DB
+    Publisher["Outbox publisher"] --> DB
+    Publisher --> Redis[("Redis")]
+    API <--> Redis
+```
+
+- READY, order history, tracking event and queue insertion share a transaction.
+  Separate workers claim due jobs using `SKIP LOCKED` and a fenced lease.
+- Rider locks serialize capacity use by valid offers and live assignments.
+  A partial unique index enforces one active assignment per order.
+- PostgreSQL stores versioned tracking events. Redis wakes subscribers, and
+  authenticated SSE can replay missed events or rebuild the current snapshot.
+- Local service tests and demos cover route batching, surge-aware dispatch and
+  distributed quotas. [Feature-by-feature evidence](docs/SUBMISSION.md#feature-verification-matrix)
 
 ## Stack
 
-Python 3.12, FastAPI, Pydantic v2, async SQLAlchemy 2, asyncpg, Alembic, PostgreSQL 16 with PostGIS, GeoAlchemy2, Redis, Uvicorn, PyJWT, and argon2-cffi. uv manages locked dependencies. Ruff, mypy, pytest, and GitHub Actions verify the project.
+Python 3.12, FastAPI, Pydantic v2, async SQLAlchemy 2, asyncpg, Alembic, PostgreSQL 16 with PostGIS, GeoAlchemy2, Redis, Uvicorn, PyJWT, and argon2-cffi. uv manages locked dependencies. React, TypeScript, Vite, Tailwind CSS,
+TanStack Query, and MapLibre GL JS power the frontend. Ruff, mypy, pytest,
+Playwright and GitHub Actions verify the project.
+
+| Path | Contents |
+| --- | --- |
+| `backend/app/` | API, domain modules, worker, publisher and simulator |
+| `backend/alembic/`, `backend/tests/` | Schema migrations and backend checks |
+| `frontend/` | React workspaces and browser tests |
+| `deploy/`, `.github/workflows/` | Operations and CI |
+| `docs/` | Contract, evidence, deployment and interview guide |
 
 ## Run locally with Docker Compose
 
@@ -182,7 +242,7 @@ POSTGRES_DB=tomato_identity_test TOMATO_RUN_INTEGRATION=1 uv run --locked --env-
 - [x] Configurable simulator and local evaluator workload
 - [x] Role-aware frontend, operations and engineering showcase
 - [x] Public HTTPS, deployed release smoke and six-order workload
-- [ ] Full production evaluator result recorded
+- [x] Full production evaluator aggregate recorded
 
 See the [deployment guide](docs/DEPLOYMENT.md) for release and recovery steps.
 

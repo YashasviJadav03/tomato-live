@@ -104,12 +104,15 @@ Codex identified a progress-line parsing issue in its initial recovery
 instructions and supplied a corrected systemd helper. Bash syntax and
 aggregate parsing were tested locally.
 
-## Phase 10 closeout and submission preparation
+## Phase 10 completion and Phase 11 submission preparation — December 27, 2026
 
-The operator supplied the recovery-monitor completion and final resource
-snapshot. Codex pulled the latest GitHub commits and verified the live
-HTTPS routes, rendered Chromium pages, exact OpenAPI match, authorization
-boundaries, hosted CI and redacted Git history checks. Codex prepared the
-feature matrix and technical walkthrough. This review used read-only
-production access. The FULL aggregate is still pending, and no new
-simulation, deployment, restart or live model invocation was performed.
+The operator initiated the production exercise and supplied the final
+simulator aggregate and resource snapshot. Codex validated the arithmetic,
+published the supplied aggregate and documented its scope. Codex also
+synced GitHub, checked public HTTPS, health, OpenAPI, assets, desktop and
+mobile Chromium rendering, and reviewed source, CI and history. It drafted
+the submission matrix, landing-page updates, diagrams and walkthrough.
+
+Codex did not rerun the simulator, restart or change the deployment, run
+an external model, or submit the form. The production workload verified
+deterministic support. Production database measurements were unavailable.

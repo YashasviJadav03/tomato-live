@@ -8,13 +8,13 @@ Tomato processes 50,000 food delivery orders per day in one city. When food is r
 - Scope includes all mandatory and good-to-have requirements and all three bonuses. The additional differentiation items below are planned.
 - Develop December 21–25, 2026. Perform final verification December 26. Submit by December 27, 2026 at 11:59 PM IST. Keep deployment available through January 31, 2027.
 - The final Git repository must be public with genuine commits across five development days. Keep honest records of dates, benchmarks, tests, AI use and completion.
-- [Public deployment evidence](SUBMISSION.md) records the December 27 release and distinguishes verified behavior from unresolved evaluator expectations.
+- [Public deployment evidence](SUBMISSION.md) records the December 27 release and distinguishes verified behavior from unresolved evaluator expectations. The [AWS production-host measurements](PERFORMANCE.md#completed-aws-production-host-evaluator-workload) document the completed evaluator profile.
 
 ## Approved stack
 
 Use Python 3.12, FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2.x async, asyncpg, Alembic, PostgreSQL 16, PostGIS, redis-py asyncio, Uvicorn and uv. Add GeoAlchemy2 with spatial models. Use Ruff, mypy, pytest, pytest-asyncio, HTTPX, pytest-cov and GitHub Actions. Add Hypothesis when a property-based test needs it. Use Docker and Docker Compose.
 
-The future frontend uses React, TypeScript, Vite, Tailwind CSS, MapLibre GL JS, TanStack Query and Recharts. Keep one modular monolith with an independently runnable worker. The architecture excludes Kafka, Kubernetes, Celery, RabbitMQ and microservices.
+The implemented frontend uses React, TypeScript, Vite, Tailwind CSS, MapLibre GL JS and TanStack Query. Keep one modular monolith with an independently runnable worker. The architecture excludes Kafka, Kubernetes, Celery, RabbitMQ and microservices.
 
 
 ## External API contract
